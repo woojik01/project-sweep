@@ -60,6 +60,13 @@ class BootScene extends Phaser.Scene {
     // 링(충격파 이펙트)
     g.lineStyle(5, 0xffffff, 1); g.strokeCircle(64, 64, 58);
     g.generateTexture('ring', 128, 128); g.clear();
+    // 격자 타일(그리드 선 + 교차점 도트) — 타일스프라이트 1장으로 성능 확보
+    g.lineStyle(1, 0x1a2233, 1);
+    g.lineBetween(0.5, 0, 0.5, 160);
+    g.lineBetween(0, 0.5, 160, 0.5);
+    g.fillStyle(0x2c3852, 0.9);
+    g.fillCircle(0.5, 0.5, 2);
+    g.generateTexture('gridTex', 160, 160); g.clear();
     // 플레이어: 외곽 글로우 + 밝은 코어
     g.fillStyle(0x7ea6ff, 0.16); g.fillCircle(22, 22, 21);
     g.fillStyle(0x141b2e, 1); g.fillCircle(22, 22, 16);
@@ -231,23 +238,13 @@ class MainScene extends Phaser.Scene {
     cam.setBounds(0, 0, WORLD_W, WORLD_H);
     cam.setBackgroundColor('#0b0d12');
     this.us = uiScale(this.scale.width, this.scale.height);
-    var z = this.viewZoom();
-    cam.setZoom(z); // 화면이 작으면 시야를 넓게
-    this.stickR = 60 * this.us / z; // 조이스틱 반경(UI 배율 반영)
+    this.stickR = 60 * this.us; // 조이스틱 반경(UI 배율 반영)
 
     // 배경: 그라데이션 + 격자 + 교차점, 외곽 네온 벽
     var bgG = this.add.graphics().setDepth(-2);
     bgG.fillGradientStyle(0x121828, 0x121828, 0x06080f, 0x06080f, 1);
     bgG.fillRect(0, 0, WORLD_W, WORLD_H);
-    var grid = this.add.graphics().setDepth(-1);
-    grid.lineStyle(1, 0x1a2233, 1);
-    for (var x = 0; x <= WORLD_W; x += 160) grid.lineBetween(x, 0, x, WORLD_H);
-    for (var y = 0; y <= WORLD_H; y += 160) grid.lineBetween(0, y, WORLD_W, y);
-    var dg = this.add.graphics().setDepth(-1);
-    dg.fillStyle(0x2c3852, 0.9);
-    for (var gx = 0; gx <= WORLD_W; gx += 160) {
-      for (var gy = 0; gy <= WORLD_H; gy += 160) dg.fillCircle(gx, gy, 2);
-    }
+    var grid = this.add.tileSprite(0, 0, WORLD_W, WORLD_H, 'gridTex').setOrigin(0).setDepth(-1);
     var wg = this.add.graphics().setDepth(0);
     wg.fillStyle(0x1a2334, 1);
     wg.fillRect(0, 0, WORLD_W, WALL);
@@ -301,7 +298,7 @@ class MainScene extends Phaser.Scene {
     this.aimG = this.add.graphics().setDepth(9);
     // 가상 조이스틱 시각화 (터치 기기)
     var mkStick = (color) => {
-      var sc = this.us / z;
+      var sc = this.us;
       var base = this.add.circle(0, 0, 56, 0x1c2233, 0.4).setStrokeStyle(2, color, 0.6).setScale(sc).setScrollFactor(0).setDepth(95).setVisible(false);
       var thumb = this.add.circle(0, 0, 24, color, 0.5).setScale(sc).setScrollFactor(0).setDepth(96).setVisible(false);
       return { base: base, thumb: thumb };
@@ -327,6 +324,11 @@ class MainScene extends Phaser.Scene {
       scale: { start: 0.7, end: 0 }, blendMode: 'ADD', tint: tint, emitting: false
     }).setDepth(20);
     this.fx = { blue: mkFx(0x7ef0ff), red: mkFx(0xff93a6) };
+    // 잔상 전용 이미터(프레임마다 오브젝트를 만들지 않고 재사용)
+    this.trailFx = this.add.particles(0, 0, 'dot', {
+      lifespan: 250, speed: 0, scale: { start: 0.5, end: 0.1 }, alpha: { start: 0.35, end: 0 },
+      blendMode: 'ADD', tint: 0x7ef0ff, emitting: false
+    }).setDepth(7);
 
     // 진행 상태
     this.wave = 0;
@@ -341,7 +343,7 @@ class MainScene extends Phaser.Scene {
 
     // HUD
     // HUD (UI 배율 적용)
-    var hud = this.us / z;
+    var hud = this.us;
     this.hudPanel = this.add.rectangle(Math.round(12 * hud), Math.round(12 * hud), Math.round(216 * hud), Math.round(96 * hud), 0x0a0f1c, 0.6)
       .setOrigin(0).setScrollFactor(0).setDepth(99).setStrokeStyle(1, 0x33415e, 1);
     this.hudHP = this.add.text(Math.round(26 * hud), Math.round(22 * hud), '', { fontSize: Math.round(22 * hud) + 'px', color: '#ff93a6', fontStyle: 'bold', resolution: RES_TEXT }).setScrollFactor(0).setDepth(100);
@@ -635,14 +637,10 @@ class MainScene extends Phaser.Scene {
   showUpgrades() {
     var picks = Phaser.Utils.Array.Shuffle(this.upgradePool()).slice(0, 3);
     var w = this.scale.width, h = this.scale.height, cx = w / 2, cy = h / 2;
-    var ui = this.us / this.viewZoom();
+    var ui = this.us;
     var bg = this.add.rectangle(cx, cy, cx * 2, cy * 2, 0x04060b, 0.74)
       .setScrollFactor(0).setDepth(200).setInteractive();
     this.selectUi.push(bg);
-    var head = this.add.text(cx, Math.max(70, cy - 220 * ui), '강화 선택', { fontSize: Math.round(34 * ui) + 'px', color: '#8ff4ff', fontStyle: 'bold', resolution: RES_TEXT })
-      .setOrigin(0.5).setScrollFactor(0).setDepth(201);
-    head.setShadow(0, 3, '#0d5f7a', 14, false, true);
-    this.selectUi.push(head);
     var accents = [0x7ef0ff, 0xffd75e, 0xff93a6];
     var icons = ['\u2726', '\u26a1', '\u2694'];
     var self = this;
@@ -652,6 +650,11 @@ class MainScene extends Phaser.Scene {
     var gapY = 18 * ui;
     var totalH = vertical ? picks.length * (ch + gapY) - gapY : ch;
     var y0 = cy - totalH / 2;
+    var headY = Math.max(56, y0 - 44 * ui);
+    var head = this.add.text(cx, headY, '강화 선택', { fontSize: Math.round(34 * ui) + 'px', color: '#8ff4ff', fontStyle: 'bold', resolution: RES_TEXT })
+      .setOrigin(0.5).setScrollFactor(0).setDepth(201);
+    head.setShadow(0, 3, '#0d5f7a', 14, false, true);
+    this.selectUi.push(head);
     picks.forEach(function (u, i) {
       var x = vertical ? cx : cx + (i - 1) * (cw + 16 * ui);
       var y = vertical ? y0 + i * (ch + gapY) : cy;
@@ -670,7 +673,7 @@ class MainScene extends Phaser.Scene {
         .setOrigin(0.5).setScrollFactor(0).setDepth(202);
       var name = self.add.text(x, y - (vertical ? 8 : 24) * ui, u.name, { fontSize: Math.round(21 * ui) + 'px', color: '#e8ecf5', fontStyle: 'bold', resolution: RES_TEXT })
         .setOrigin(0.5).setScrollFactor(0).setDepth(202);
-      var desc = self.add.text(x, y + (vertical ? 26 : 30) * ui, u.desc, { fontSize: Math.round(14 * ui) + 'px', color: '#9aa3b8', align: 'center', wordWrap: { width: cw - 28 }, resolution: RES_TEXT })
+      var desc = self.add.text(x, y + (vertical ? 26 : 30) * ui, u.desc, { fontSize: Math.round(15 * ui) + 'px', color: '#b6c0d6', align: 'center', wordWrap: { width: cw - 28 }, resolution: RES_TEXT, lineSpacing: 4 })
         .setOrigin(0.5).setScrollFactor(0).setDepth(202);
       var hit = self.add.rectangle(x, y, cw, ch).setInteractive({ useHandCursor: true }).setAlpha(0.001).setScrollFactor(0).setDepth(203);
       hit.on('pointerover', () => drawCard(true));
@@ -696,7 +699,7 @@ class MainScene extends Phaser.Scene {
     var best = Number(localStorage.getItem('sweep_best') || 0);
     if (this.wave > best) localStorage.setItem('sweep_best', String(this.wave));
     var w = this.scale.width, h = this.scale.height, cx = w / 2, cy = h / 2;
-    var ui = this.us / this.viewZoom();
+    var ui = this.us;
     this.add.rectangle(cx, cy, w, h, 0x04060b, 0.72).setScrollFactor(0).setDepth(200);
     var pw = Math.min(460 * ui, w - 40), ph = Math.min(360 * ui, h - 60);
     var pg = this.add.graphics().setScrollFactor(0).setDepth(201);
@@ -729,7 +732,7 @@ class MainScene extends Phaser.Scene {
     }
   }
   endButton(x, y, label, cb, bw) {
-    var ui = this.us / this.viewZoom();
+    var ui = this.us;
     bw = bw || 200 * ui;
     var bh = 46 * ui;
     var g = this.add.graphics().setScrollFactor(0).setDepth(202);
@@ -747,14 +750,6 @@ class MainScene extends Phaser.Scene {
     hit.on('pointerout', () => { draw(false); tx.setColor('#e8ecf5'); });
     hit.on('pointerdown', cb);
   }
-  endButton(x, y, label, cb) {
-    var r = this.add.rectangle(x, y, 210, 50, 0x1c2233).setStrokeStyle(2, 0x7ea6ff)
-      .setInteractive({ useHandCursor: true }).setScrollFactor(0).setDepth(201);
-    this.add.text(x, y, label, { fontSize: '20px', color: '#e8ecf5' }).setOrigin(0.5).setScrollFactor(0).setDepth(202);
-    r.on('pointerover', () => r.setFillStyle(0x27304a));
-    r.on('pointerout', () => r.setFillStyle(0x1c2233));
-    r.on('pointerdown', cb);
-  }
 
   /* ---------- 이펙트/연출 ---------- */
   ringFx(x, y, radius, color, alpha) {
@@ -767,7 +762,7 @@ class MainScene extends Phaser.Scene {
     this.fx[kind || 'blue'].explode(Math.round(8 + 26 * power), x, y);
   }
   announce(msg) {
-    var ui = this.us / this.viewZoom();
+    var ui = this.us;
     var t = this.add.text(this.scale.width / 2, this.scale.height / 2 - 40, msg,
       { fontSize: Math.round(42 * ui) + 'px', color: '#8ff4ff', fontStyle: 'bold', resolution: RES_TEXT }).setOrigin(0.5).setScrollFactor(0).setDepth(150);
     t.setShadow(0, 4, '#0d5f7a', 18, false, true);
@@ -785,22 +780,15 @@ class MainScene extends Phaser.Scene {
     this.aimG.lineStyle(3, 0x7ef0ff, 0.8);
     this.aimG.strokeCircle(px, py, 24 + this.charge * 26);
   }
-
   doShake(duration, intensity) {
     if (Settings.cfg.shake) this.cameras.main.shake(duration, intensity);
   }
   vibe(ms) {
     if (Settings.cfg.vibe && navigator.vibrate) navigator.vibrate(ms);
   }
-  viewZoom() {
-    // 화면이 좁으면(폰 등) 카메라를 줄여 시야 확보
-    return Phaser.Math.Clamp(Math.min(this.scale.width, this.scale.height) / 900, 0.55, 1);
-  }
   onResize() {
     var us = this.us = uiScale(this.scale.width, this.scale.height);
-    var z = this.viewZoom();
-    this.cameras.main.setZoom(z);
-    var hud = us / z;
+    var hud = us;
     this.comboText.setX(this.scale.width / 2).setFontSize(Math.round(30 * hud));
     this.hudHP.setFontSize(Math.round(22 * hud)).setPosition(Math.round(26 * hud), Math.round(22 * hud));
     this.hudWave.setFontSize(Math.round(17 * hud)).setPosition(Math.round(26 * hud), Math.round(54 * hud));
@@ -855,8 +843,7 @@ class MainScene extends Phaser.Scene {
     // 투사체: 사거리 끝/벽 도달 시 폭발, 잔상
     this.projectiles.children.iterate(function (p) {
       if (!p || !p.active) return;
-      var trail = self.add.image(p.x, p.y, 'dot').setTint(0x7ef0ff).setAlpha(0.35).setScale(0.5).setDepth(7);
-      self.tweens.add({ targets: trail, alpha: 0, scale: 0.1, duration: 250, onComplete: () => trail.destroy() });
+      self.trailFx.emitParticleAt(p.x, p.y);
       var b = self.physics.world.bounds;
       var hit = false, nx = 0, ny = 0;
       if (p.x <= b.left + 4) { hit = true; nx = 1; }
