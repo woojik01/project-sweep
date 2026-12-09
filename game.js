@@ -19,7 +19,7 @@ var IS_MOBILE_UA = /Android|iPhone|iPad|iPod|Mobile|Silk|Kindle/i.test(navigator
 var IS_MOBILE = HAS_TOUCH && IS_MOBILE_UA;   // 모바일/PC 구분: 터치 지원 + 모바일 UA
 var TOUCH_UI = HAS_TOUCH;                    // 터치 가능 기기(태블릿 포함)는 터치 UI 사용
 var DPR = Math.min(2, window.devicePixelRatio || 1); // 렌더링 배율: 캔버스 버퍼 = CSS 픽셀 × DPR (HiDPI 선명도 핵심)
-var RES_TEXT = DPR;                          // 텍스트 캔버스 해상도(HiDPI 대응)
+var RES_TEXT = 1;                            // 텍스트 캔버스 해상도(폰트 크기를 버퍼 픽셀로 직접 렌더링)
 
 function uiScale(w, h) { return Phaser.Math.Clamp(Math.min(w, h) / 800, 0.72, 1.5); } // 화면 크기별 UI 배율 (CSS 픽셀 기준)
 var Settings = {
@@ -99,7 +99,6 @@ class TitleScene extends Phaser.Scene {
   create() {
     this.ui = [];
     this.settingsOpen = false;
-    this.cameras.main.setZoom(DPR); // 씬은 CSS 픽셀 좌표로 작업 → 카메라가 버퍼(DPR 배수)로 선명하게 확대
     this.layout();
     this.scale.on('resize', this.layout, this); // 화면 자동 맞춤
     this.events.once('shutdown', () => this.scale.off('resize', this.layout, this));
@@ -108,10 +107,10 @@ class TitleScene extends Phaser.Scene {
   layout() {
     this.ui.forEach(function (o) { o.destroy(); });
     this.ui = [];
-    var w = this.scale.width / DPR, h = this.scale.height / DPR, cx = w / 2; // CSS 픽셀 기준 레이아웃
-    var us = this.us = uiScale(w, h);
+    var w = this.scale.width, h = this.scale.height, cx = w / 2; // 버퍼(디바이스) 픽셀 기준 레이아웃
+    var us = this.us = uiScale(w / DPR, h / DPR) * DPR;
     var bg = this.add.rectangle(cx, h / 2, w, h, 0x101114).setDepth(-2);
-    var top = Math.max(64, h * 0.17);
+    var top = Math.max(64 * DPR, h * 0.17);
     this.ui.push(bg);
 
     var eyebrow = this.add.text(cx, top - 42 * us, '2D KNOCKBACK ACTION', {
@@ -140,30 +139,30 @@ class TitleScene extends Phaser.Scene {
       : 'WASD: 이동     /     마우스: 조준\n클릭 홀드: 차징     ·     놓기: 발사     ·     F: 전체화면';
     this.ui.push(this.add.text(cx, top + 330 * us, hint, {
       fontSize: Math.round(13 * us) + 'px', color: '#858990', align: 'center',
-      lineSpacing: 7, wordWrap: { width: w - 48 }, resolution: RES_TEXT
+      lineSpacing: 7, wordWrap: { width: w - 48 * DPR }, resolution: RES_TEXT
     }).setOrigin(0.5).setDepth(2));
-    this.ui.push(this.add.text(w - 16, h - 12, 'v0.3', {
-      fontSize: '11px', color: '#666a71', resolution: RES_TEXT
+    this.ui.push(this.add.text(w - 16 * DPR, h - 12 * DPR, 'v0.3', {
+      fontSize: Math.round(11 * DPR) + 'px', color: '#666a71', resolution: RES_TEXT
     }).setOrigin(1, 1).setDepth(2));
 
-    var gearBg = this.add.rectangle(w - 38, 38, 40, 40, 0x202226)
-      .setStrokeStyle(1, 0x44474d, 1).setDepth(310).setInteractive({ useHandCursor: true });
-    var gear = this.add.text(w - 38, 38, '≡', {
-      fontSize: '23px', color: '#e5e6e8', resolution: RES_TEXT
+    var gearBg = this.add.rectangle(w - 38 * DPR, 38 * DPR, 40 * DPR, 40 * DPR, 0x202226)
+      .setStrokeStyle(DPR, 0x44474d, 1).setDepth(310).setInteractive({ useHandCursor: true });
+    var gear = this.add.text(w - 38 * DPR, 38 * DPR, '≡', {
+      fontSize: Math.round(23 * DPR) + 'px', color: '#e5e6e8', resolution: RES_TEXT
     }).setOrigin(0.5).setDepth(311);
     gearBg.on('pointerdown', () => { this.settingsOpen = !this.settingsOpen; this.layout(); });
     this.ui.push(gearBg, gear);
     if (this.settingsOpen) this.drawSettings();
   }
   drawSettings() {
-    var w = this.scale.width / DPR, h = this.scale.height / DPR, cx = w / 2, cy = h / 2; // CSS 픽셀 기준
+    var w = this.scale.width, h = this.scale.height, cx = w / 2, cy = h / 2; // 버퍼(디바이스) 픽셀 기준
     var us = this.us;
-    var pw = Math.min(420 * us, w - 32), ph = Math.min(440 * us, h - 48);
+    var pw = Math.min(420 * us, w - 32 * DPR), ph = Math.min(440 * us, h - 48 * DPR);
     var bg = this.add.rectangle(cx, cy, w, h, 0x000000, 0.72).setDepth(300).setInteractive();
     var pg = this.add.graphics().setDepth(301);
     pg.fillStyle(0x17191d, 1);
     pg.fillRect(cx - pw / 2, cy - ph / 2, pw, ph);
-    pg.lineStyle(1, 0x45484e, 1);
+    pg.lineStyle(DPR, 0x45484e, 1);
     pg.strokeRect(cx - pw / 2, cy - ph / 2, pw, ph);
     this.ui.push(bg, pg);
     this.ui.push(this.add.text(cx, cy - ph / 2 + 34 * us, '설정', {
@@ -177,7 +176,7 @@ class TitleScene extends Phaser.Scene {
       var rx = cx - pw / 2 + 20 * us, rw = pw - 40 * us;
       r.fillStyle(0x202226, 1);
       r.fillRect(rx, y - rowH / 2, rw, rowH);
-      r.lineStyle(1, 0x36393f, 1);
+      r.lineStyle(DPR, 0x36393f, 1);
       r.strokeRect(rx, y - rowH / 2, rw, rowH);
       var tx = self.add.text(rx + 13 * us, y, label, {
         fontSize: Math.round(15 * us) + 'px', color: '#e0e1e3', resolution: RES_TEXT
@@ -204,13 +203,13 @@ class TitleScene extends Phaser.Scene {
   }
   makeButton(x, y, label, cb) {
     var us = this.us;
-    var bw = Math.min(340 * us, this.scale.width / DPR - 48), bh = 54 * us;
+    var bw = Math.min(340 * us, this.scale.width - 48 * DPR), bh = 54 * us;
     var g = this.add.graphics().setDepth(2);
     var draw = (hot) => {
       g.clear();
       g.fillStyle(hot ? 0x34373d : 0x24272c, 1);
       g.fillRect(x - bw / 2, y - bh / 2, bw, bh);
-      g.lineStyle(1, hot ? 0xd5d7da : 0x555960, 1);
+      g.lineStyle(DPR, hot ? 0xd5d7da : 0x555960, 1);
       g.strokeRect(x - bw / 2, y - bh / 2, bw, bh);
     };
     draw(false);
@@ -231,22 +230,37 @@ class MainScene extends Phaser.Scene {
   constructor() { super('main'); }
   init(data) { this.hardcore = !!(data && data.hardcore); }
 
+  /* 렌더 카메라 지정: 월드 오브젝트는 월드 카메라(DPR 확대)에만, UI는 UI 카메라(무확대)에만 그린다 */
+  markWorld(o) {
+    var list = Array.isArray(o) ? o : [o];
+    for (var i = 0; i < list.length; i++) this.uiCam.ignore(list[i]);
+    return o;
+  }
+  markUi(o) {
+    var list = Array.isArray(o) ? o : [o];
+    for (var i = 0; i < list.length; i++) this.cameras.main.ignore(list[i]);
+    return o;
+  }
+
   create() {
     var world = this.physics.world;
     world.setBounds(WALL, WALL, WORLD_W - WALL * 2, WORLD_H - WALL * 2);
+    // 월드 카메라(메인): zoom = DPR → 시야 배율은 기존과 동일, 버퍼 해상도로 선명하게 렌더링
     var cam = this.cameras.main;
     cam.setBounds(0, 0, WORLD_W, WORLD_H);
     cam.setBackgroundColor('#0b0d12');
-    cam.setZoom(DPR); // CSS 픽셀 좌표 유지(기존과 동일한 시야 배율) + 버퍼 해상도로 선명하게 렌더링
-    this.us = uiScale(this.scale.width / DPR, this.scale.height / DPR);
+    cam.setZoom(DPR);
+    // UI 카메라: 확대 없음. 카메라 목록에서 마지막이라 월드 위에 렌더링됨.
+    this.uiCam = this.cameras.add();
+    this.us = uiScale(this.scale.width / DPR, this.scale.height / DPR) * DPR; // UI 좌표는 버퍼(디바이스) 픽셀
     this.stickR = 60 * this.us; // 조이스틱 반경(UI 배율 반영)
 
     // 배경: 그라데이션 + 격자 + 교차점, 외곽 네온 벽
-    var bgG = this.add.graphics().setDepth(-2);
+    var bgG = this.markWorld(this.add.graphics()).setDepth(-2);
     bgG.fillGradientStyle(0x121828, 0x121828, 0x06080f, 0x06080f, 1);
     bgG.fillRect(0, 0, WORLD_W, WORLD_H);
-    var grid = this.add.tileSprite(0, 0, WORLD_W, WORLD_H, 'gridTex').setOrigin(0).setDepth(-1);
-    var wg = this.add.graphics().setDepth(0);
+    var grid = this.markWorld(this.add.tileSprite(0, 0, WORLD_W, WORLD_H, 'gridTex').setOrigin(0)).setDepth(-1);
+    var wg = this.markWorld(this.add.graphics()).setDepth(0);
     wg.fillStyle(0x1a2334, 1);
     wg.fillRect(0, 0, WORLD_W, WALL);
     wg.fillRect(0, WORLD_H - WALL, WORLD_W, WALL);
@@ -258,7 +272,7 @@ class MainScene extends Phaser.Scene {
     wg.strokeRect(WALL + 1, WALL + 1, WORLD_W - WALL * 2 - 2, WORLD_H - WALL * 2 - 2);
 
     // 플레이어
-    this.player = this.physics.add.sprite(600, 500, 'playerTex');
+    this.player = this.markWorld(this.physics.add.sprite(600, 500, 'playerTex'));
     this.player.body.setCircle(16, 6, 6);
     this.player.setCollideWorldBounds(true);
     this.player.setDepth(10);
@@ -296,12 +310,12 @@ class MainScene extends Phaser.Scene {
     this.input.on('pointerdown', this.onPointerDown, this);
     this.input.on('pointermove', this.onPointerMove, this);
     this.input.on('pointerup', this.onPointerUp, this);
-    this.aimG = this.add.graphics().setDepth(9);
+    this.aimG = this.markWorld(this.add.graphics()).setDepth(9);
     // 가상 조이스틱 시각화 (터치 기기)
     var mkStick = (color) => {
       var sc = this.us;
-      var base = this.add.circle(0, 0, 56, 0x1c2233, 0.4).setStrokeStyle(2, color, 0.6).setScale(sc).setScrollFactor(0).setDepth(95).setVisible(false);
-      var thumb = this.add.circle(0, 0, 24, color, 0.5).setScale(sc).setScrollFactor(0).setDepth(96).setVisible(false);
+      var base = this.markUi(this.add.circle(0, 0, 56, 0x1c2233, 0.4)).setStrokeStyle(2 * DPR, color, 0.6).setScale(sc).setScrollFactor(0).setDepth(95).setVisible(false);
+      var thumb = this.markUi(this.add.circle(0, 0, 24, color, 0.5)).setScale(sc).setScrollFactor(0).setDepth(96).setVisible(false);
       return { base: base, thumb: thumb };
     };
     this.stickMove = mkStick(0xb9bdc4);
@@ -320,16 +334,16 @@ class MainScene extends Phaser.Scene {
     world.on('worldbounds', this.onWorldBounds, this);
 
     // 파티클 (공용 이미터)
-    var mkFx = (tint) => this.add.particles(0, 0, 'dot', {
+    var mkFx = (tint) => this.markWorld(this.add.particles(0, 0, 'dot', {
       speed: { min: 60, max: 340 }, lifespan: { min: 180, max: 420 },
       scale: { start: 0.7, end: 0 }, blendMode: 'ADD', tint: tint, emitting: false
-    }).setDepth(20);
+    })).setDepth(20);
     this.fx = { blue: mkFx(0x7ef0ff), red: mkFx(0xff93a6) };
     // 잔상 전용 이미터(프레임마다 오브젝트를 만들지 않고 재사용)
-    this.trailFx = this.add.particles(0, 0, 'dot', {
+    this.trailFx = this.markWorld(this.add.particles(0, 0, 'dot', {
       lifespan: 250, speed: 0, scale: { start: 0.5, end: 0.1 }, alpha: { start: 0.35, end: 0 },
       blendMode: 'ADD', tint: 0x7ef0ff, emitting: false
-    }).setDepth(7);
+    })).setDepth(7);
 
     // 진행 상태
     this.wave = 0;
@@ -344,20 +358,20 @@ class MainScene extends Phaser.Scene {
 
     // Minimal HUD: monochrome panels, compact labels and clear hierarchy.
     var hud = this.us;
-    this.hudPanel = this.add.rectangle(14 * hud, 14 * hud, 204 * hud, 86 * hud, 0x17191d, 0.94)
-      .setOrigin(0).setScrollFactor(0).setDepth(99).setStrokeStyle(1, 0x45484e, 1);
-    this.hudHP = this.add.text(27 * hud, 23 * hud, '', {
+    this.hudPanel = this.markUi(this.add.rectangle(14 * hud, 14 * hud, 204 * hud, 86 * hud, 0x17191d, 0.94)
+      .setOrigin(0).setScrollFactor(0).setDepth(99)).setStrokeStyle(DPR, 0x45484e, 1);
+    this.hudHP = this.markUi(this.add.text(27 * hud, 23 * hud, '', {
       fontSize: Math.round(20 * hud) + 'px', color: '#f0f1f2', fontStyle: 'bold', resolution: RES_TEXT
-    }).setScrollFactor(0).setDepth(100);
-    this.hudWave = this.add.text(27 * hud, 53 * hud, '', {
+    })).setScrollFactor(0).setDepth(100);
+    this.hudWave = this.markUi(this.add.text(27 * hud, 53 * hud, '', {
       fontSize: Math.round(14 * hud) + 'px', color: '#c5c7cb', resolution: RES_TEXT
-    }).setScrollFactor(0).setDepth(100);
-    this.hudEnemies = this.add.text(27 * hud, 76 * hud, '', {
+    })).setScrollFactor(0).setDepth(100);
+    this.hudEnemies = this.markUi(this.add.text(27 * hud, 76 * hud, '', {
       fontSize: Math.round(12 * hud) + 'px', color: '#858990', resolution: RES_TEXT
-    }).setScrollFactor(0).setDepth(100);
-    this.comboText = this.add.text((this.scale.width / DPR) / 2, Math.round(58 * hud), '', {
+    })).setScrollFactor(0).setDepth(100);
+    this.comboText = this.markUi(this.add.text(this.scale.width / 2, Math.round(58 * hud), '', {
       fontSize: Math.round(28 * hud) + 'px', color: '#f0f1f2', fontStyle: 'bold', resolution: RES_TEXT
-    }).setOrigin(0.5).setScrollFactor(0).setDepth(100);
+    })).setOrigin(0.5).setScrollFactor(0).setDepth(100);
 
     this.startWave();
   }
@@ -366,12 +380,12 @@ class MainScene extends Phaser.Scene {
   onPointerDown(p) {
     if (this.over || this.selecting) return;
     if (p.wasTouch && TOUCH_UI && p.x < this.scale.width / 2 && this.joyPointerId === null) {
-      // 왼쪽 화면: 이동 조이스틱 (포인터 좌표는 버퍼 픽셀 → CSS 픽셀로 환산)
+      // 왼쪽 화면: 이동 조이스틱 (UI 좌표 = 버퍼 픽셀)
       this.joyPointerId = p.id;
-      this.joyBase = { x: p.x / DPR, y: p.y / DPR };
+      this.joyBase = { x: p.x, y: p.y };
       this.joyVec.set(0, 0);
-      this.stickMove.base.setPosition(p.x / DPR, p.y / DPR).setVisible(true);
-      this.stickMove.thumb.setPosition(p.x / DPR, p.y / DPR).setVisible(true);
+      this.stickMove.base.setPosition(p.x, p.y).setVisible(true);
+      this.stickMove.thumb.setPosition(p.x, p.y).setVisible(true);
       return;
     }
     if (this.chargePointerId === null && this.cooldown <= 0) {
@@ -381,18 +395,18 @@ class MainScene extends Phaser.Scene {
       this.charge = 0;
       this.aimTouch = !!(p.wasTouch && TOUCH_UI);
       if (this.aimTouch) {
-        this.aimBase = { x: p.x / DPR, y: p.y / DPR };
+        this.aimBase = { x: p.x, y: p.y };
         this.aimVec.set(0, 0);
-        this.stickAim.base.setPosition(p.x / DPR, p.y / DPR).setVisible(true);
-        this.stickAim.thumb.setPosition(p.x / DPR, p.y / DPR).setVisible(true);
+        this.stickAim.base.setPosition(p.x, p.y).setVisible(true);
+        this.stickAim.thumb.setPosition(p.x, p.y).setVisible(true);
       } else {
-        this.aimPoint.set(p.worldX, p.worldY);
+        this.aimPoint.copy(this.cameras.main.getWorldPoint(p.x, p.y));
       }
     }
   }
   onPointerMove(p) {
     if (p.id === this.joyPointerId && this.joyBase) {
-      var dx = p.x / DPR - this.joyBase.x, dy = p.y / DPR - this.joyBase.y;
+      var dx = p.x - this.joyBase.x, dy = p.y - this.joyBase.y;
       var d = Math.hypot(dx, dy);
       var s = Math.min(1, d / this.stickR);
       this.joyVec.set(d > 4 ? (dx / d) * s : 0, d > 4 ? (dy / d) * s : 0);
@@ -403,14 +417,14 @@ class MainScene extends Phaser.Scene {
     if (p.id === this.chargePointerId) {
       if (this.aimTouch && this.aimBase) {
         // 조이스틱 방향 = 조준 방향
-        var dx2 = p.x / DPR - this.aimBase.x, dy2 = p.y / DPR - this.aimBase.y;
+        var dx2 = p.x - this.aimBase.x, dy2 = p.y - this.aimBase.y;
         var d2 = Math.hypot(dx2, dy2);
         var s2 = Math.min(1, d2 / this.stickR);
         this.aimVec.set(d2 > 4 ? (dx2 / d2) * s2 : 0, d2 > 4 ? (dy2 / d2) * s2 : 0);
         var cl2 = d2 > 4 ? Math.min(d2, this.stickR) : 0;
         this.stickAim.thumb.setPosition(this.aimBase.x + (dx2 / (d2 || 1)) * cl2, this.aimBase.y + (dy2 / (d2 || 1)) * cl2);
       } else {
-        this.aimPoint.set(p.worldX, p.worldY);
+        this.aimPoint.copy(this.cameras.main.getWorldPoint(p.x, p.y));
       }
     }
   }
@@ -446,6 +460,7 @@ class MainScene extends Phaser.Scene {
     p.charge = charge;
     p.bouncesLeft = this.stats.bounces;
     p.dead = false;
+    this.markWorld(p);
     this.ringFx(px, py, 30 + 40 * charge, 0x7ef0ff, 0.7);
     this.doShake(60, 0.001 + 0.002 * charge);
   }
@@ -566,6 +581,7 @@ class MainScene extends Phaser.Scene {
     this.hp--;
     this.doShake(120, 0.008);
     this.cameras.main.flash(120, 255, 60, 80);
+    this.uiCam.flash(120, 255, 60, 80);
     this.vibe(60);
     var dx = e.x - player.x, dy = e.y - player.y;
     var d = Math.hypot(dx, dy) || 1;
@@ -593,6 +609,7 @@ class MainScene extends Phaser.Scene {
     e.setDepth(5);
     e.setCollideWorldBounds(true);
     e.body.onWorldBounds = true;
+    this.markWorld(e);
     return e;
   }
   startWave() {
@@ -642,46 +659,46 @@ class MainScene extends Phaser.Scene {
   }
   showUpgrades() {
     var picks = Phaser.Utils.Array.Shuffle(this.upgradePool()).slice(0, 3);
-    var w = this.scale.width / DPR, h = this.scale.height / DPR, cx = w / 2, cy = h / 2; // CSS 픽셀 기준
+    var w = this.scale.width, h = this.scale.height, cx = w / 2, cy = h / 2; // 버퍼(디바이스) 픽셀 기준
     var ui = this.us;
-    var bg = this.add.rectangle(cx, cy, w, h, 0x090a0c, 0.82)
-      .setScrollFactor(0).setDepth(200).setInteractive();
+    var bg = this.markUi(this.add.rectangle(cx, cy, w, h, 0x090a0c, 0.82)
+      .setScrollFactor(0).setDepth(200)).setInteractive();
     this.selectUi.push(bg);
     var self = this;
-    var vertical = w < 760;
-    var cw = Math.min(250 * ui, vertical ? w - 48 : (w - 80) / 3 - 16);
+    var vertical = w < 760 * DPR;
+    var cw = Math.min(250 * ui, vertical ? w - 48 * DPR : (w - 80 * DPR) / 3 - 16 * DPR);
     var ch = (vertical ? 142 : 184) * ui;
     var gapY = 14 * ui;
     var totalH = vertical ? picks.length * (ch + gapY) - gapY : ch;
     var y0 = cy - totalH / 2;
-    var headY = Math.max(38, y0 - 38 * ui);
-    var head = this.add.text(cx, headY, '강화 선택', {
+    var headY = Math.max(38 * DPR, y0 - 38 * ui);
+    var head = this.markUi(this.add.text(cx, headY, '강화 선택', {
       fontSize: Math.round(28 * ui) + 'px', color: '#f0f1f2', fontStyle: 'bold', resolution: RES_TEXT
-    }).setOrigin(0.5).setScrollFactor(0).setDepth(201);
+    })).setOrigin(0.5).setScrollFactor(0).setDepth(201);
     this.selectUi.push(head);
     picks.forEach(function (u, i) {
       var x = vertical ? cx : cx + (i - 1) * (cw + 16 * ui);
       var y = vertical ? y0 + i * (ch + gapY) : cy;
-      var g = self.add.graphics().setScrollFactor(0).setDepth(201);
+      var g = self.markUi(self.add.graphics()).setScrollFactor(0).setDepth(201);
       var drawCard = (hot) => {
         g.clear();
         g.fillStyle(hot ? 0x303339 : 0x202226, 1);
         g.fillRect(x - cw / 2, y - ch / 2, cw, ch);
-        g.lineStyle(1, hot ? 0xd5d7da : 0x4a4d53, 1);
+        g.lineStyle(DPR, hot ? 0xd5d7da : 0x4a4d53, 1);
         g.strokeRect(x - cw / 2, y - ch / 2, cw, ch);
       };
       drawCard(false);
-      var index = self.add.text(x - cw / 2 + 16 * ui, y - ch / 2 + 17 * ui, '0' + (i + 1), {
+      var index = self.markUi(self.add.text(x - cw / 2 + 16 * ui, y - ch / 2 + 17 * ui, '0' + (i + 1), {
         fontSize: Math.round(12 * ui) + 'px', color: '#858990', letterSpacing: 1, resolution: RES_TEXT
-      }).setOrigin(0, 0).setScrollFactor(0).setDepth(202);
-      var name = self.add.text(x, y - (vertical ? 7 : 20) * ui, u.name, {
+      })).setOrigin(0, 0).setScrollFactor(0).setDepth(202);
+      var name = self.markUi(self.add.text(x, y - (vertical ? 7 : 20) * ui, u.name, {
         fontSize: Math.round(19 * ui) + 'px', color: '#f0f1f2', fontStyle: 'bold', resolution: RES_TEXT
-      }).setOrigin(0.5).setScrollFactor(0).setDepth(202);
-      var desc = self.add.text(x, y + (vertical ? 25 : 29) * ui, u.desc, {
+      })).setOrigin(0.5).setScrollFactor(0).setDepth(202);
+      var desc = self.markUi(self.add.text(x, y + (vertical ? 25 : 29) * ui, u.desc, {
         fontSize: Math.round(14 * ui) + 'px', color: '#b8bbc0', align: 'center',
         wordWrap: { width: cw - 28 }, resolution: RES_TEXT, lineSpacing: 4
-      }).setOrigin(0.5).setScrollFactor(0).setDepth(202);
-      var hit = self.add.rectangle(x, y, cw, ch).setInteractive({ useHandCursor: true }).setAlpha(0.001).setScrollFactor(0).setDepth(203);
+      })).setOrigin(0.5).setScrollFactor(0).setDepth(202);
+      var hit = self.markUi(self.add.rectangle(x, y, cw, ch)).setInteractive({ useHandCursor: true }).setAlpha(0.001).setScrollFactor(0).setDepth(203);
       hit.on('pointerover', () => drawCard(true));
       hit.on('pointerout', () => drawCard(false));
       hit.on('pointerdown', () => {
@@ -704,27 +721,27 @@ class MainScene extends Phaser.Scene {
     this.physics.world.pause();
     var best = Number(localStorage.getItem('sweep_best') || 0);
     if (this.wave > best) localStorage.setItem('sweep_best', String(this.wave));
-    var w = this.scale.width / DPR, h = this.scale.height / DPR, cx = w / 2, cy = h / 2; // CSS 픽셀 기준
+    var w = this.scale.width, h = this.scale.height, cx = w / 2, cy = h / 2; // 버퍼(디바이스) 픽셀 기준
     var ui = this.us;
-    this.add.rectangle(cx, cy, w, h, 0x090a0c, 0.82).setScrollFactor(0).setDepth(200);
-    var pw = Math.min(440 * ui, w - 36), ph = Math.min(340 * ui, h - 48);
-    var pg = this.add.graphics().setScrollFactor(0).setDepth(201);
+    this.markUi(this.add.rectangle(cx, cy, w, h, 0x090a0c, 0.82).setScrollFactor(0).setDepth(200));
+    var pw = Math.min(440 * ui, w - 36 * DPR), ph = Math.min(340 * ui, h - 48 * DPR);
+    var pg = this.markUi(this.add.graphics()).setScrollFactor(0).setDepth(201);
     pg.fillStyle(0x17191d, 1);
     pg.fillRect(cx - pw / 2, cy - ph / 2, pw, ph);
-    pg.lineStyle(1, 0x555960, 1);
+    pg.lineStyle(DPR, 0x555960, 1);
     pg.strokeRect(cx - pw / 2, cy - ph / 2, pw, ph);
-    this.add.text(cx, cy - ph / 2 + 42 * ui, '게임 종료', {
+    this.markUi(this.add.text(cx, cy - ph / 2 + 42 * ui, '게임 종료', {
       fontSize: Math.round(32 * ui) + 'px', color: '#f0f1f2', fontStyle: 'bold', resolution: RES_TEXT
-    }).setOrigin(0.5).setScrollFactor(0).setDepth(202);
+    }).setOrigin(0.5).setScrollFactor(0).setDepth(202));
     var isBest = this.wave >= best && this.wave > 0;
     var self = this;
     var stat = (label, val, dy, color) => {
-      self.add.text(cx - pw / 2 + 28 * ui, cy - ph / 2 + 96 * ui + dy, label, {
+      self.markUi(self.add.text(cx - pw / 2 + 28 * ui, cy - ph / 2 + 96 * ui + dy, label, {
         fontSize: Math.round(14 * ui) + 'px', color: '#92969d', resolution: RES_TEXT
-      }).setOrigin(0, 0.5).setScrollFactor(0).setDepth(202);
-      self.add.text(cx + pw / 2 - 28 * ui, cy - ph / 2 + 96 * ui + dy, val, {
+      })).setOrigin(0, 0.5).setScrollFactor(0).setDepth(202);
+      self.markUi(self.add.text(cx + pw / 2 - 28 * ui, cy - ph / 2 + 96 * ui + dy, val, {
         fontSize: Math.round(16 * ui) + 'px', color: color || '#f0f1f2', fontStyle: 'bold', resolution: RES_TEXT
-      }).setOrigin(1, 0.5).setScrollFactor(0).setDepth(202);
+      })).setOrigin(1, 0.5).setScrollFactor(0).setDepth(202);
     };
     stat('도달 웨이브', String(this.wave), 0, '#f0f1f2');
     stat('처치', String(this.kills), 29 * ui);
@@ -743,19 +760,19 @@ class MainScene extends Phaser.Scene {
     var ui = this.us;
     bw = bw || 190 * ui;
     var bh = 44 * ui;
-    var g = this.add.graphics().setScrollFactor(0).setDepth(202);
+    var g = this.markUi(this.add.graphics()).setScrollFactor(0).setDepth(202);
     var draw = (hot) => {
       g.clear();
       g.fillStyle(hot ? 0x34373d : 0x24272c, 1);
       g.fillRect(x - bw / 2, y - bh / 2, bw, bh);
-      g.lineStyle(1, hot ? 0xd5d7da : 0x555960, 1);
+      g.lineStyle(DPR, hot ? 0xd5d7da : 0x555960, 1);
       g.strokeRect(x - bw / 2, y - bh / 2, bw, bh);
     };
     draw(false);
-    var tx = this.add.text(x, y, label, {
+    var tx = this.markUi(this.add.text(x, y, label, {
       fontSize: Math.round(16 * ui) + 'px', color: '#f0f1f2', resolution: RES_TEXT
-    }).setOrigin(0.5).setScrollFactor(0).setDepth(203);
-    var hit = this.add.rectangle(x, y, bw, bh).setInteractive({ useHandCursor: true }).setAlpha(0.001).setScrollFactor(0).setDepth(204);
+    })).setOrigin(0.5).setScrollFactor(0).setDepth(203);
+    var hit = this.markUi(this.add.rectangle(x, y, bw, bh)).setInteractive({ useHandCursor: true }).setAlpha(0.001).setScrollFactor(0).setDepth(204);
     hit.on('pointerover', () => draw(true));
     hit.on('pointerout', () => draw(false));
     hit.on('pointerdown', cb);
@@ -764,7 +781,7 @@ class MainScene extends Phaser.Scene {
   /* ---------- 이펙트/연출 ---------- */
   ringFx(x, y, radius, color, alpha) {
     var target = radius / 58;
-    var img = this.add.image(x, y, 'ring').setTint(color).setAlpha(alpha)
+    var img = this.markWorld(this.add.image(x, y, 'ring')).setTint(color).setAlpha(alpha)
       .setScale(target * 0.2).setDepth(15);
     this.tweens.add({ targets: img, scale: target, alpha: 0, duration: 260 + radius * 0.3, ease: 'Cubic.Out', onComplete: () => img.destroy() });
   }
@@ -773,9 +790,9 @@ class MainScene extends Phaser.Scene {
   }
   announce(msg) {
     var ui = this.us;
-    var t = this.add.text((this.scale.width / DPR) / 2, (this.scale.height / DPR) / 2 - 40, msg, {
+    var t = this.markUi(this.add.text(this.scale.width / 2, this.scale.height / 2 - 40 * DPR, msg, {
       fontSize: Math.round(34 * ui) + 'px', color: '#f0f1f2', fontStyle: 'bold', resolution: RES_TEXT
-    }).setOrigin(0.5).setScrollFactor(0).setDepth(150);
+    })).setOrigin(0.5).setScrollFactor(0).setDepth(150);
     this.tweens.add({ targets: t, alpha: 0, y: '-=28', duration: 1200, delay: 450, onComplete: () => t.destroy() });
   }
   drawAim() {
@@ -791,15 +808,18 @@ class MainScene extends Phaser.Scene {
     this.aimG.strokeCircle(px, py, 24 + this.charge * 26);
   }
   doShake(duration, intensity) {
-    if (Settings.cfg.shake) this.cameras.main.shake(duration, intensity);
+    if (Settings.cfg.shake) {
+      this.cameras.main.shake(duration, intensity);
+      this.uiCam.shake(duration, intensity);
+    }
   }
   vibe(ms) {
     if (Settings.cfg.vibe && navigator.vibrate) navigator.vibrate(ms);
   }
   onResize() {
-    var us = this.us = uiScale(this.scale.width / DPR, this.scale.height / DPR);
+    var us = this.us = uiScale(this.scale.width / DPR, this.scale.height / DPR) * DPR;
     var hud = us;
-    this.comboText.setX((this.scale.width / DPR) / 2).setFontSize(Math.round(28 * hud));
+    this.comboText.setX(this.scale.width / 2).setFontSize(Math.round(28 * hud));
     this.hudHP.setFontSize(Math.round(20 * hud)).setPosition(Math.round(27 * hud), Math.round(23 * hud));
     this.hudWave.setFontSize(Math.round(14 * hud)).setPosition(Math.round(27 * hud), Math.round(53 * hud));
     this.hudEnemies.setFontSize(Math.round(12 * hud)).setPosition(Math.round(27 * hud), Math.round(76 * hud));
@@ -897,7 +917,9 @@ class MainScene extends Phaser.Scene {
 /* HiDPI 렌더링 구조:
  * - 캔버스 버퍼 = CSS 픽셀 × DPR (텍스트·테두리·UI 전체가 디바이스 해상도로 렌더링)
  * - zoom 1/DPR 로 화면 표시 크기는 CSS 픽셀 그대로 유지
- * - 각 씬은 카메라 zoom = DPR 로 CSS 픽셀 좌표를 버퍼에 1:1 매핑 (게임 시야 배율 불변)
+ * - 월드 카메라(메인) zoom = DPR: 게임 시야 배율은 기존과 동일하면서 버퍼 해상도로 선명하게 렌더링
+ * - UI 카메라는 확대 없음: HUD/오버레이는 버퍼 픽셀 좌표로 배치
+ *   (markWorld → 월드 오브젝트는 월드 카메라에만, markUi → UI는 UI 카메라에만 렌더링)
  * - Phaser 게임 설정의 resolution 속성은 deprecated 되어 실제 동작하지 않으므로 제거
  */
 var game = new Phaser.Game({
