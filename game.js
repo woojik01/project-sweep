@@ -224,8 +224,6 @@ class TitleScene extends Phaser.Scene {
   }
 }
 
-}
-
 /* ---------- 메인 게임 ---------- */
 class MainScene extends Phaser.Scene {
   constructor() { super('main'); }
