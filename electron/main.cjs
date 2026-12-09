@@ -18,11 +18,23 @@ function readText(p) {
   try { return fs.readFileSync(p, 'utf8'); } catch (e) { return null; }
 }
 
-/* 저장 파일 읽기: 본 파일 -> 손상/부재 시 백업 파일 */
+/* 저장 텍스트 유효성: JSON 객체로 파싱되어야 저장 데이터로 인정한다.
+   (파일이 존재해도 내용이 손상되면 백업으로 폴백해야 하기 때문) */
+function isValidSaveText(text) {
+  if (typeof text !== 'string' || text.trim() === '') return false;
+  try {
+    const obj = JSON.parse(text);
+    return obj !== null && typeof obj === 'object';
+  } catch (e) {
+    return false;
+  }
+}
+
+/* 저장 파일 읽기: 본 파일 -> (부재 또는 내용 손상 시) 백업 파일 */
 ipcMain.on('sweep:storage:read', (event) => {
   let text = readText(savePath());
-  if (text === null) text = readText(backupPath());
-  event.returnValue = text;
+  if (!isValidSaveText(text)) text = readText(backupPath());
+  event.returnValue = isValidSaveText(text) ? text : null;
 });
 
 /* 저장 파일 쓰기: 기존 파일을 백업으로 보존한 뒤 기록한다. */
