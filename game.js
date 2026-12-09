@@ -22,22 +22,15 @@ var DPR = Math.min(2, window.devicePixelRatio || 1); // 렌더링 배율: 캔버
 var RES_TEXT = 1;                            // 텍스트 캔버스 해상도(폰트 크기를 버퍼 픽셀로 직접 렌더링)
 
 function uiScale(w, h) { return Phaser.Math.Clamp(Math.min(w, h) / 800, 0.72, 1.5); } // 화면 크기별 UI 배율 (CSS 픽셀 기준)
+/* 저장은 src/storage.js의 GameStore 모듈이 담당한다. 게임 코드는 저장 매체를 직접 만지지 않는다. */
 var Settings = {
-  key: 'sweep_cfg',
   cfg: { shake: true, hitstop: true, vibe: true },
   load: function () {
-    try {
-      var raw = localStorage.getItem(this.key);
-      if (raw) {
-        var o = JSON.parse(raw);
-        if (typeof o.shake === 'boolean') this.cfg.shake = o.shake;
-        if (typeof o.hitstop === 'boolean') this.cfg.hitstop = o.hitstop;
-        if (typeof o.vibe === 'boolean') this.cfg.vibe = o.vibe;
-      }
-    } catch (e) { /* 저장소 접근 불가 시 기본값 */ }
+    var data = window.GameStore ? GameStore.load() : null;
+    if (data && data.settings) this.cfg = data.settings;
   },
   save: function () {
-    try { localStorage.setItem(this.key, JSON.stringify(this.cfg)); } catch (e) { }
+    if (window.GameStore) GameStore.saveSettings(this.cfg);
   },
   toggle: function (k) { this.cfg[k] = !this.cfg[k]; this.save(); return this.cfg[k]; }
 };
@@ -125,7 +118,7 @@ class TitleScene extends Phaser.Scene {
     }).setOrigin(0.5).setDepth(2);
     this.ui.push(eyebrow, logo, subtitle);
 
-    var best = Number(localStorage.getItem('sweep_best') || 0);
+    var best = GameStore.getBest();
     if (best > 0) {
       this.ui.push(this.add.text(cx, top + 104 * us, 'BEST  /  ' + best + ' WAVE', {
         fontSize: Math.round(13 * us) + 'px', color: '#c9cbd0', letterSpacing: 1, resolution: RES_TEXT
@@ -141,7 +134,7 @@ class TitleScene extends Phaser.Scene {
       fontSize: Math.round(13 * us) + 'px', color: '#858990', align: 'center',
       lineSpacing: 7, wordWrap: { width: w - 48 * DPR }, resolution: RES_TEXT
     }).setOrigin(0.5).setDepth(2));
-    this.ui.push(this.add.text(w - 16 * DPR, h - 12 * DPR, 'v0.3', {
+    this.ui.push(this.add.text(w - 16 * DPR, h - 12 * DPR, 'v0.4', {
       fontSize: Math.round(11 * DPR) + 'px', color: '#666a71', resolution: RES_TEXT
     }).setOrigin(1, 1).setDepth(2));
 
@@ -194,7 +187,7 @@ class TitleScene extends Phaser.Scene {
     mkRow('히트스톱', c.hitstop ? '켜짐' : '끔', () => Settings.toggle('hitstop'));
     mkRow('진동', c.vibe ? '켜짐' : '끔', () => Settings.toggle('vibe'));
     mkRow('전체화면', '전환', () => toggleFullscreen(self));
-    mkRow('최고 기록', '초기화', () => { try { localStorage.removeItem('sweep_best'); } catch (e) { } });
+    mkRow('최고 기록', '초기화', () => { GameStore.resetBest(); });
     mkRow('설정 닫기', '닫기', () => { self.settingsOpen = false; });
     var dev = IS_MOBILE ? '모바일 · 터치 조작' : (TOUCH_UI ? '터치 지원 기기' : 'PC · 키보드 / 마우스');
     this.ui.push(this.add.text(cx, cy + ph / 2 - 20 * us, dev, {
@@ -719,8 +712,8 @@ class MainScene extends Phaser.Scene {
     this.charging = false;
     this.vibe(120);
     this.physics.world.pause();
-    var best = Number(localStorage.getItem('sweep_best') || 0);
-    if (this.wave > best) localStorage.setItem('sweep_best', String(this.wave));
+    var best = GameStore.getBest();
+    if (this.wave > best) GameStore.setBest(this.wave);
     var w = this.scale.width, h = this.scale.height, cx = w / 2, cy = h / 2; // 버퍼(디바이스) 픽셀 기준
     var ui = this.us;
     this.markUi(this.add.rectangle(cx, cy, w, h, 0x090a0c, 0.82).setScrollFactor(0).setDepth(200));
