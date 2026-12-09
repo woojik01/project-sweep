@@ -888,6 +888,7 @@ new Phaser.Game({
   type: Phaser.AUTO,
   parent: document.body,
   backgroundColor: '#0b0d12',
+  resolution: Math.min(2, window.devicePixelRatio || 1), // HiDPI 캔버스 렌더링
   physics: { default: 'arcade', arcade: { gravity: { y: 0 }, debug: false } },
   scale: {
     mode: Phaser.Scale.RESIZE,      // 화면 자동 맞춤: 창/기기 크기에 맞춰 캔버스 조정
