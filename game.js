@@ -301,8 +301,8 @@ class MainScene extends Phaser.Scene {
       var thumb = this.add.circle(0, 0, 24, color, 0.5).setScale(sc).setScrollFactor(0).setDepth(96).setVisible(false);
       return { base: base, thumb: thumb };
     };
-    this.stickMove = mkStick(0x7ea6ff);
-    this.stickAim = mkStick(0x7ef0ff);
+    this.stickMove = mkStick(0xb9bdc4);
+    this.stickAim = mkStick(0xf0f1f2);
     // 화면 크기 변경 대응 + 전체화면 단축키
     this.scale.on('resize', this.onResize, this);
     this.events.once('shutdown', () => this.scale.off('resize', this.onResize, this));
@@ -782,9 +782,9 @@ class MainScene extends Phaser.Scene {
     var dx = this.aimPoint.x - px, dy = this.aimPoint.y - py;
     var d = Math.hypot(dx, dy) || 1;
     var len = 40 + this.charge * 120;
-    this.aimG.lineStyle(2 + this.charge * 3, 0x7ef0ff, 0.35 + this.charge * 0.4);
+    this.aimG.lineStyle(2 + this.charge * 3, 0xe4e6e9, 0.35 + this.charge * 0.4);
     this.aimG.lineBetween(px, py, px + (dx / d) * len, py + (dy / d) * len);
-    this.aimG.lineStyle(3, 0x7ef0ff, 0.8);
+    this.aimG.lineStyle(3, 0xf0f1f2, 0.8);
     this.aimG.strokeCircle(px, py, 24 + this.charge * 26);
   }
   doShake(duration, intensity) {
