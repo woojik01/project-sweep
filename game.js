@@ -18,9 +18,10 @@ var HAS_TOUCH = (navigator.maxTouchPoints || 0) > 0 || 'ontouchstart' in window;
 var IS_MOBILE_UA = /Android|iPhone|iPad|iPod|Mobile|Silk|Kindle/i.test(navigator.userAgent);
 var IS_MOBILE = HAS_TOUCH && IS_MOBILE_UA;   // 모바일/PC 구분: 터치 지원 + 모바일 UA
 var TOUCH_UI = HAS_TOUCH;                    // 터치 가능 기기(태블릿 포함)는 터치 UI 사용
-var RES_TEXT = Math.min(2, window.devicePixelRatio || 1); // 텍스트 렌더링 해상도(HiDPI 대응)
+var DPR = Math.min(2, window.devicePixelRatio || 1); // 렌더링 배율: 캔버스 버퍼 = CSS 픽셀 × DPR (HiDPI 선명도 핵심)
+var RES_TEXT = DPR;                          // 텍스트 캔버스 해상도(HiDPI 대응)
 
-function uiScale(w, h) { return Phaser.Math.Clamp(Math.min(w, h) / 800, 0.72, 1.5); } // 화면 크기별 UI 배율
+function uiScale(w, h) { return Phaser.Math.Clamp(Math.min(w, h) / 800, 0.72, 1.5); } // 화면 크기별 UI 배율 (CSS 픽셀 기준)
 var Settings = {
   key: 'sweep_cfg',
   cfg: { shake: true, hitstop: true, vibe: true },
@@ -98,6 +99,7 @@ class TitleScene extends Phaser.Scene {
   create() {
     this.ui = [];
     this.settingsOpen = false;
+    this.cameras.main.setZoom(DPR); // 씬은 CSS 픽셀 좌표로 작업 → 카메라가 버퍼(DPR 배수)로 선명하게 확대
     this.layout();
     this.scale.on('resize', this.layout, this); // 화면 자동 맞춤
     this.events.once('shutdown', () => this.scale.off('resize', this.layout, this));
@@ -106,7 +108,7 @@ class TitleScene extends Phaser.Scene {
   layout() {
     this.ui.forEach(function (o) { o.destroy(); });
     this.ui = [];
-    var w = this.scale.width, h = this.scale.height, cx = w / 2;
+    var w = this.scale.width / DPR, h = this.scale.height / DPR, cx = w / 2; // CSS 픽셀 기준 레이아웃
     var us = this.us = uiScale(w, h);
     var bg = this.add.rectangle(cx, h / 2, w, h, 0x101114).setDepth(-2);
     var top = Math.max(64, h * 0.17);
@@ -154,7 +156,7 @@ class TitleScene extends Phaser.Scene {
     if (this.settingsOpen) this.drawSettings();
   }
   drawSettings() {
-    var w = this.scale.width, h = this.scale.height, cx = w / 2, cy = h / 2;
+    var w = this.scale.width / DPR, h = this.scale.height / DPR, cx = w / 2, cy = h / 2; // CSS 픽셀 기준
     var us = this.us;
     var pw = Math.min(420 * us, w - 32), ph = Math.min(440 * us, h - 48);
     var bg = this.add.rectangle(cx, cy, w, h, 0x000000, 0.72).setDepth(300).setInteractive();
@@ -202,7 +204,7 @@ class TitleScene extends Phaser.Scene {
   }
   makeButton(x, y, label, cb) {
     var us = this.us;
-    var bw = Math.min(340 * us, this.scale.width - 48), bh = 54 * us;
+    var bw = Math.min(340 * us, this.scale.width / DPR - 48), bh = 54 * us;
     var g = this.add.graphics().setDepth(2);
     var draw = (hot) => {
       g.clear();
@@ -235,7 +237,8 @@ class MainScene extends Phaser.Scene {
     var cam = this.cameras.main;
     cam.setBounds(0, 0, WORLD_W, WORLD_H);
     cam.setBackgroundColor('#0b0d12');
-    this.us = uiScale(this.scale.width, this.scale.height);
+    cam.setZoom(DPR); // CSS 픽셀 좌표 유지(기존과 동일한 시야 배율) + 버퍼 해상도로 선명하게 렌더링
+    this.us = uiScale(this.scale.width / DPR, this.scale.height / DPR);
     this.stickR = 60 * this.us; // 조이스틱 반경(UI 배율 반영)
 
     // 배경: 그라데이션 + 격자 + 교차점, 외곽 네온 벽
@@ -352,7 +355,7 @@ class MainScene extends Phaser.Scene {
     this.hudEnemies = this.add.text(27 * hud, 76 * hud, '', {
       fontSize: Math.round(12 * hud) + 'px', color: '#858990', resolution: RES_TEXT
     }).setScrollFactor(0).setDepth(100);
-    this.comboText = this.add.text(this.scale.width / 2, Math.round(58 * hud), '', {
+    this.comboText = this.add.text((this.scale.width / DPR) / 2, Math.round(58 * hud), '', {
       fontSize: Math.round(28 * hud) + 'px', color: '#f0f1f2', fontStyle: 'bold', resolution: RES_TEXT
     }).setOrigin(0.5).setScrollFactor(0).setDepth(100);
 
@@ -363,12 +366,12 @@ class MainScene extends Phaser.Scene {
   onPointerDown(p) {
     if (this.over || this.selecting) return;
     if (p.wasTouch && TOUCH_UI && p.x < this.scale.width / 2 && this.joyPointerId === null) {
-      // 왼쪽 화면: 이동 조이스틱
+      // 왼쪽 화면: 이동 조이스틱 (포인터 좌표는 버퍼 픽셀 → CSS 픽셀로 환산)
       this.joyPointerId = p.id;
-      this.joyBase = { x: p.x, y: p.y };
+      this.joyBase = { x: p.x / DPR, y: p.y / DPR };
       this.joyVec.set(0, 0);
-      this.stickMove.base.setPosition(p.x, p.y).setVisible(true);
-      this.stickMove.thumb.setPosition(p.x, p.y).setVisible(true);
+      this.stickMove.base.setPosition(p.x / DPR, p.y / DPR).setVisible(true);
+      this.stickMove.thumb.setPosition(p.x / DPR, p.y / DPR).setVisible(true);
       return;
     }
     if (this.chargePointerId === null && this.cooldown <= 0) {
@@ -378,10 +381,10 @@ class MainScene extends Phaser.Scene {
       this.charge = 0;
       this.aimTouch = !!(p.wasTouch && TOUCH_UI);
       if (this.aimTouch) {
-        this.aimBase = { x: p.x, y: p.y };
+        this.aimBase = { x: p.x / DPR, y: p.y / DPR };
         this.aimVec.set(0, 0);
-        this.stickAim.base.setPosition(p.x, p.y).setVisible(true);
-        this.stickAim.thumb.setPosition(p.x, p.y).setVisible(true);
+        this.stickAim.base.setPosition(p.x / DPR, p.y / DPR).setVisible(true);
+        this.stickAim.thumb.setPosition(p.x / DPR, p.y / DPR).setVisible(true);
       } else {
         this.aimPoint.set(p.worldX, p.worldY);
       }
@@ -389,7 +392,7 @@ class MainScene extends Phaser.Scene {
   }
   onPointerMove(p) {
     if (p.id === this.joyPointerId && this.joyBase) {
-      var dx = p.x - this.joyBase.x, dy = p.y - this.joyBase.y;
+      var dx = p.x / DPR - this.joyBase.x, dy = p.y / DPR - this.joyBase.y;
       var d = Math.hypot(dx, dy);
       var s = Math.min(1, d / this.stickR);
       this.joyVec.set(d > 4 ? (dx / d) * s : 0, d > 4 ? (dy / d) * s : 0);
@@ -400,7 +403,7 @@ class MainScene extends Phaser.Scene {
     if (p.id === this.chargePointerId) {
       if (this.aimTouch && this.aimBase) {
         // 조이스틱 방향 = 조준 방향
-        var dx2 = p.x - this.aimBase.x, dy2 = p.y - this.aimBase.y;
+        var dx2 = p.x / DPR - this.aimBase.x, dy2 = p.y / DPR - this.aimBase.y;
         var d2 = Math.hypot(dx2, dy2);
         var s2 = Math.min(1, d2 / this.stickR);
         this.aimVec.set(d2 > 4 ? (dx2 / d2) * s2 : 0, d2 > 4 ? (dy2 / d2) * s2 : 0);
@@ -639,7 +642,7 @@ class MainScene extends Phaser.Scene {
   }
   showUpgrades() {
     var picks = Phaser.Utils.Array.Shuffle(this.upgradePool()).slice(0, 3);
-    var w = this.scale.width, h = this.scale.height, cx = w / 2, cy = h / 2;
+    var w = this.scale.width / DPR, h = this.scale.height / DPR, cx = w / 2, cy = h / 2; // CSS 픽셀 기준
     var ui = this.us;
     var bg = this.add.rectangle(cx, cy, w, h, 0x090a0c, 0.82)
       .setScrollFactor(0).setDepth(200).setInteractive();
@@ -701,7 +704,7 @@ class MainScene extends Phaser.Scene {
     this.physics.world.pause();
     var best = Number(localStorage.getItem('sweep_best') || 0);
     if (this.wave > best) localStorage.setItem('sweep_best', String(this.wave));
-    var w = this.scale.width, h = this.scale.height, cx = w / 2, cy = h / 2;
+    var w = this.scale.width / DPR, h = this.scale.height / DPR, cx = w / 2, cy = h / 2; // CSS 픽셀 기준
     var ui = this.us;
     this.add.rectangle(cx, cy, w, h, 0x090a0c, 0.82).setScrollFactor(0).setDepth(200);
     var pw = Math.min(440 * ui, w - 36), ph = Math.min(340 * ui, h - 48);
@@ -770,7 +773,7 @@ class MainScene extends Phaser.Scene {
   }
   announce(msg) {
     var ui = this.us;
-    var t = this.add.text(this.scale.width / 2, this.scale.height / 2 - 40, msg, {
+    var t = this.add.text((this.scale.width / DPR) / 2, (this.scale.height / DPR) / 2 - 40, msg, {
       fontSize: Math.round(34 * ui) + 'px', color: '#f0f1f2', fontStyle: 'bold', resolution: RES_TEXT
     }).setOrigin(0.5).setScrollFactor(0).setDepth(150);
     this.tweens.add({ targets: t, alpha: 0, y: '-=28', duration: 1200, delay: 450, onComplete: () => t.destroy() });
@@ -794,9 +797,9 @@ class MainScene extends Phaser.Scene {
     if (Settings.cfg.vibe && navigator.vibrate) navigator.vibrate(ms);
   }
   onResize() {
-    var us = this.us = uiScale(this.scale.width, this.scale.height);
+    var us = this.us = uiScale(this.scale.width / DPR, this.scale.height / DPR);
     var hud = us;
-    this.comboText.setX(this.scale.width / 2).setFontSize(Math.round(28 * hud));
+    this.comboText.setX((this.scale.width / DPR) / 2).setFontSize(Math.round(28 * hud));
     this.hudHP.setFontSize(Math.round(20 * hud)).setPosition(Math.round(27 * hud), Math.round(23 * hud));
     this.hudWave.setFontSize(Math.round(14 * hud)).setPosition(Math.round(27 * hud), Math.round(53 * hud));
     this.hudEnemies.setFontSize(Math.round(12 * hud)).setPosition(Math.round(27 * hud), Math.round(76 * hud));
@@ -891,18 +894,38 @@ class MainScene extends Phaser.Scene {
   }
 }
 
-new Phaser.Game({
+/* HiDPI 렌더링 구조:
+ * - 캔버스 버퍼 = CSS 픽셀 × DPR (텍스트·테두리·UI 전체가 디바이스 해상도로 렌더링)
+ * - zoom 1/DPR 로 화면 표시 크기는 CSS 픽셀 그대로 유지
+ * - 각 씬은 카메라 zoom = DPR 로 CSS 픽셀 좌표를 버퍼에 1:1 매핑 (게임 시야 배율 불변)
+ * - Phaser 게임 설정의 resolution 속성은 deprecated 되어 실제 동작하지 않으므로 제거
+ */
+var game = new Phaser.Game({
   type: Phaser.AUTO,
   parent: document.body,
   backgroundColor: '#0b0d12',
-  resolution: Math.min(2, window.devicePixelRatio || 1), // HiDPI 캔버스 렌더링
   physics: { default: 'arcade', arcade: { gravity: { y: 0 }, debug: false } },
   scale: {
-    mode: Phaser.Scale.RESIZE,      // 화면 자동 맞춤: 창/기기 크기에 맞춰 캔버스 조정
+    mode: Phaser.Scale.NONE,        // 창 크기 변경은 아래 fitCanvas에서 수동 처리
     autoCenter: Phaser.Scale.CENTER_BOTH,
-    width: window.innerWidth,
-    height: window.innerHeight
+    width: Math.round(window.innerWidth * DPR),
+    height: Math.round(window.innerHeight * DPR),
+    zoom: 1 / DPR                   // 표시 크기 = CSS 픽셀
   },
   input: { activePointers: 5 },     // 멀티터치
   scene: [BootScene, TitleScene, MainScene]
 });
+
+function fitCanvas() {
+  if (window.innerWidth < 1 || window.innerHeight < 1) return; // 최소화 등 비정상 크기 무시
+  game.scale.setGameSize(Math.round(window.innerWidth * DPR), Math.round(window.innerHeight * DPR));
+  game.scale.setZoom(1 / DPR);
+  var c = game.canvas;
+  if (c) {
+    c.style.width = window.innerWidth + 'px';
+    c.style.height = window.innerHeight + 'px';
+  }
+}
+game.events.once('ready', fitCanvas);
+window.addEventListener('resize', fitCanvas);
+window.addEventListener('orientationchange', function () { setTimeout(fitCanvas, 80); });
