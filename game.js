@@ -344,7 +344,7 @@ class MainScene extends Phaser.Scene {
     this.projectiles = this.physics.add.group();
     this.physics.add.overlap(this.projectiles, this.enemies, this.onProjHit, null, this);
     // Collider separates overlapping enemy bodies; callback handles impact damage/chain transfer.
-    this.physics.add.collider(this.enemies, this.enemies, this.onEnemyEnemy, null, this);
+    this.physics.add.collider(this.enemies, this.enemies, this.onEnemyEnemy, this.processEnemyCollision, this);
     this.physics.add.overlap(this.player, this.enemies, this.onPlayerHit, null, this);
     world.on('worldbounds', this.onWorldBounds, this);
 
@@ -549,14 +549,23 @@ class MainScene extends Phaser.Scene {
     this.explode(proj.x, proj.y, proj.charge);
     proj.destroy();
   }
+  processEnemyCollision(e1, e2) {
+    if (!e1 || !e2 || !e1.active || !e2.active || !e1.body || !e2.body || !e1.knock || !e2.knock) return false;
+    var dx = e2.x - e1.x, dy = e2.y - e1.y;
+    var distance = Math.hypot(dx, dy) || 1;
+    var nx = dx / distance, ny = dy / distance;
+    var rvx = e2.body.velocity.x - e1.body.velocity.x;
+    var rvy = e2.body.velocity.y - e1.body.velocity.y;
+    // Capture approach speed before Arcade Physics separates the bodies.
+    this.enemyImpactSpeed = Math.max(0, -(rvx * nx + rvy * ny));
+    return true;
+  }
   onEnemyEnemy(e1, e2) {
     if (!e1 || !e2 || !e1.active || !e2.active || !e1.body || !e2.body || !e1.knock || !e2.knock) return;
     var dx = e2.x - e1.x, dy = e2.y - e1.y;
     var d = Math.hypot(dx, dy) || 1;
     var nx = dx / d, ny = dy / d;
-    var rvx = e2.body.velocity.x - e1.body.velocity.x;
-    var rvy = e2.body.velocity.y - e1.body.velocity.y;
-    var approach = -(rvx * nx + rvy * ny);
+    var approach = this.enemyImpactSpeed || 0;
     if (approach > MIN_CRASH_SPEED && this.time.now > e1.dmgCd && this.time.now > e2.dmgCd) {
       var dmg = (approach - MIN_CRASH_SPEED) * 0.012 * this.stats.colDamageMul;
       e1.dmgCd = e2.dmgCd = this.time.now + 120;
