@@ -12,6 +12,12 @@ var WALL = 40;
 var MIN_CRASH_SPEED = 150;  // 이 속도 이하의 충돌은 피해 없음 [초안]
 var CHARGE_MAX = 1.2;       // 최대 차징 시간(초) [초안]
 var FIRE_COOLDOWN = 0.25;   // 발사 쿨타임(초) [초안]
+var KNOCK_DAMPING = 0.9;     // 60 FPS 기준 넉백 감쇠율
+var KNOCK_CONTROL_START = 30;
+var KNOCK_CONTROL_END = 60;
+var KNOCK_CONTROL_MIN = 0.15;
+var KNOCK_MAX_SPEED = 1500;
+var KNOCK_STOP_SPEED = 6;
 
 /* ---------- 환경 판별 & 설정 ---------- */
 var HAS_TOUCH = (navigator.maxTouchPoints || 0) > 0 || 'ontouchstart' in window;
@@ -324,6 +330,9 @@ class MainScene extends Phaser.Scene {
     this.input.on('pointerdown', this.onPointerDown, this);
     this.input.on('pointermove', this.onPointerMove, this);
     this.input.on('pointerup', this.onPointerUp, this);
+    this.input.on('pointerupoutside', this.onPointerUp, this);
+    this.input.on('gameout', this.cancelActiveInput, this);
+    this.game.events.on('blur', this.cancelActiveInput, this);
     this.aimG = this.markWorld(this.add.graphics()).setDepth(9);
     // 가상 조이스틱 시각화 (터치 기기)
     var mkStick = (color) => {
@@ -336,14 +345,27 @@ class MainScene extends Phaser.Scene {
     this.stickAim = mkStick(0xf0f1f2);
     // 화면 크기 변경 대응 + 전체화면 단축키
     this.scale.on('resize', this.onResize, this);
-    this.events.once('shutdown', () => this.scale.off('resize', this.onResize, this));
-    this.input.keyboard.on('keydown-F', () => { if (!this.over && !this.selecting) toggleFullscreen(this); });
+    this.fullscreenKeyHandler = () => {
+      if (this.isGameplayInputEnabled()) toggleFullscreen(this);
+    };
+    this.input.keyboard.on('keydown-F', this.fullscreenKeyHandler);
+    this.events.once('shutdown', () => {
+      this.scale.off('resize', this.onResize, this);
+      this.input.off('pointerdown', this.onPointerDown, this);
+      this.input.off('pointermove', this.onPointerMove, this);
+      this.input.off('pointerup', this.onPointerUp, this);
+      this.input.off('pointerupoutside', this.onPointerUp, this);
+      this.input.off('gameout', this.cancelActiveInput, this);
+      this.game.events.off('blur', this.cancelActiveInput, this);
+      this.input.keyboard.off('keydown-F', this.fullscreenKeyHandler);
+    });
 
     // 그룹/충돌
     this.enemies = this.physics.add.group();
     this.projectiles = this.physics.add.group();
+    this.enemyImpactPairs = new WeakMap();
     this.physics.add.overlap(this.projectiles, this.enemies, this.onProjHit, null, this);
-    // Collider separates overlapping enemy bodies; callback handles impact damage/chain transfer.
+    // Collider separates overlapping enemy bodies; impact data is stored per enemy pair.
     this.physics.add.collider(this.enemies, this.enemies, this.onEnemyEnemy, this.processEnemyCollision, this);
     this.physics.add.overlap(this.player, this.enemies, this.onPlayerHit, null, this);
     world.on('worldbounds', this.onWorldBounds, this);
@@ -392,8 +414,32 @@ class MainScene extends Phaser.Scene {
   }
 
   /* ---------- 입력 (멀티터치: 이동 + 차징/발사 조이스틱 동시) ---------- */
+  isGameplayInputEnabled() {
+    return !this.over && !this.selecting;
+  }
+  cancelActiveInput() {
+    this.chargePointerId = null;
+    this.charging = false;
+    this.charge = 0;
+    this.aimTouch = false;
+    this.aimBase = null;
+    this.aimVec.set(0, 0);
+    this.joyPointerId = null;
+    this.joyBase = null;
+    this.joyVec.set(0, 0);
+    if (this.stickMove) {
+      this.stickMove.base.setVisible(false);
+      this.stickMove.thumb.setVisible(false);
+    }
+    if (this.stickAim) {
+      this.stickAim.base.setVisible(false);
+      this.stickAim.thumb.setVisible(false);
+    }
+    if (this.aimG) this.aimG.clear();
+    if (this.player && this.player.body) this.player.setVelocity(0, 0);
+  }
   onPointerDown(p) {
-    if (this.over || this.selecting) return;
+    if (!this.isGameplayInputEnabled()) return;
     if (p.wasTouch && TOUCH_UI && p.x < this.scale.width / 2 && this.joyPointerId === null) {
       // 왼쪽 화면: 이동 조이스틱 (UI 좌표 = 버퍼 픽셀)
       this.joyPointerId = p.id;
@@ -420,6 +466,7 @@ class MainScene extends Phaser.Scene {
     }
   }
   onPointerMove(p) {
+    if (!this.isGameplayInputEnabled()) return;
     if (p.id === this.joyPointerId && this.joyBase) {
       var dx = p.x - this.joyBase.x, dy = p.y - this.joyBase.y;
       var d = Math.hypot(dx, dy);
@@ -445,17 +492,24 @@ class MainScene extends Phaser.Scene {
   }
   onPointerUp(p) {
     if (p.id === this.joyPointerId) {
-      this.joyPointerId = null; this.joyBase = null; this.joyVec.set(0, 0);
-      this.stickMove.base.setVisible(false); this.stickMove.thumb.setVisible(false);
+      this.joyPointerId = null;
+      this.joyBase = null;
+      this.joyVec.set(0, 0);
+      this.stickMove.base.setVisible(false);
+      this.stickMove.thumb.setVisible(false);
       return;
     }
     if (p.id === this.chargePointerId) {
+      var shouldFire = this.charging && this.isGameplayInputEnabled();
       this.chargePointerId = null;
-      this.aimTouch = false; this.aimBase = null;
-      this.stickAim.base.setVisible(false); this.stickAim.thumb.setVisible(false);
-      if (this.charging && !this.over && !this.selecting) this.fire();
+      this.aimTouch = false;
+      this.aimBase = null;
+      this.stickAim.base.setVisible(false);
+      this.stickAim.thumb.setVisible(false);
+      if (shouldFire) this.fire();
       this.charging = false;
       this.charge = 0;
+      this.aimVec.set(0, 0);
     }
   }
 
@@ -495,15 +549,25 @@ class MainScene extends Phaser.Scene {
       var d = Math.sqrt(d2) || 1;
       var falloff = 1 - 0.65 * Math.min(1, d / radius);
       var imp = force * falloff * e.knockMul;
-      e.knock.x += (dx / d) * imp;
-      e.knock.y += (dy / d) * imp;
+      self.addKnockback(e, (dx / d) * imp, (dy / d) * imp);
       // 약한 직접 피해 [초안: 주 피해는 충돌에서 발생]
       self.damageEnemy(e, 0.3 + 1.2 * charge);
     });
     if (charge > 0.6) this.hitstop(45);
   }
 
-  /* ---------- 피해/처치 ---------- */
+  /* ---------- 넉백/피해/처치 ---------- */
+  addKnockback(e, x, y) {
+    if (!e || !e.active || !e.knock) return;
+    e.knock.x += x;
+    e.knock.y += y;
+    var speed = e.knock.length();
+    if (speed > KNOCK_MAX_SPEED) {
+      var scale = KNOCK_MAX_SPEED / speed;
+      e.knock.x *= scale;
+      e.knock.y *= scale;
+    }
+  }
   damageEnemy(e, dmg) {
     if (!e.active) return;
     e.hp -= dmg;
@@ -556,45 +620,69 @@ class MainScene extends Phaser.Scene {
     var nx = dx / distance, ny = dy / distance;
     var rvx = e2.body.velocity.x - e1.body.velocity.x;
     var rvy = e2.body.velocity.y - e1.body.velocity.y;
-    // Capture approach speed before Arcade Physics separates the bodies.
-    this.enemyImpactSpeed = Math.max(0, -(rvx * nx + rvy * ny));
+    // Capture the pre-separation impact data for this exact pair.
+    var pairData = this.enemyImpactPairs.get(e1);
+    if (!pairData) {
+      pairData = new WeakMap();
+      this.enemyImpactPairs.set(e1, pairData);
+    }
+    pairData.set(e2, {
+      approach: Math.max(0, -(rvx * nx + rvy * ny)),
+      nx: nx,
+      ny: ny
+    });
     return true;
+  }
+  takeEnemyCollisionData(e1, e2) {
+    var pairData = this.enemyImpactPairs.get(e1);
+    if (!pairData) return null;
+    var data = pairData.get(e2) || null;
+    pairData.delete(e2);
+    return data;
   }
   onEnemyEnemy(e1, e2) {
     if (!e1 || !e2 || !e1.active || !e2.active || !e1.body || !e2.body || !e1.knock || !e2.knock) return;
-    var dx = e2.x - e1.x, dy = e2.y - e1.y;
-    var d = Math.hypot(dx, dy) || 1;
-    var nx = dx / d, ny = dy / d;
-    var approach = this.enemyImpactSpeed || 0;
+    var collision = this.takeEnemyCollisionData(e1, e2);
+    if (!collision) return;
+
+    // Use the approach vector captured before the collider separates the bodies.
+    var approach = collision.approach;
+    var nx = collision.nx, ny = collision.ny;
     if (approach > MIN_CRASH_SPEED && this.time.now > e1.dmgCd && this.time.now > e2.dmgCd) {
       var dmg = (approach - MIN_CRASH_SPEED) * 0.012 * this.stats.colDamageMul;
       e1.dmgCd = e2.dmgCd = this.time.now + 120;
-      // 넉백 일부 전달 + 날아가는 쪽 감속
+      // Transfer part of the impact as knockback.
       var transfer = Math.min(approach, 900) * 0.45;
-      e2.knock.x += nx * transfer * 0.7; e2.knock.y += ny * transfer * 0.7;
-      e1.knock.x -= nx * transfer * 0.3; e1.knock.y -= ny * transfer * 0.3;
+      this.addKnockback(e2, nx * transfer * 0.7, ny * transfer * 0.7);
+      this.addKnockback(e1, -nx * transfer * 0.3, -ny * transfer * 0.3);
       this.damageEnemy(e1, dmg);
       this.damageEnemy(e2, dmg);
       this.impactFx((e1.x + e2.x) / 2, (e1.y + e2.y) / 2, approach);
     }
-    // Low-speed overlap is resolved by the Arcade Physics collider; do not
-    // add per-frame artificial impulses, which can make enemies jitter.
+    // Low-speed overlap is resolved by the Arcade Physics collider.
   }
   onWorldBounds(body, up, down, left, right) {
     var e = body.gameObject;
     if (!e || !e.knock || !this.enemies.contains(e)) return;
-    // 넉백 성분 벽 반사 (바운스는 수동 처리)
+
+    // Only the knockback component directed into the contacted wall can cause impact damage.
+    var impactSpeed = 0;
+    if (left) impactSpeed = Math.max(impactSpeed, -e.knock.x);
+    if (right) impactSpeed = Math.max(impactSpeed, e.knock.x);
+    if (up) impactSpeed = Math.max(impactSpeed, -e.knock.y);
+    if (down) impactSpeed = Math.max(impactSpeed, e.knock.y);
+
+    // Reflect only the knockback component; ordinary enemy pursuit is not reflected.
     var b = 0.5;
     if (left) e.knock.x = Math.abs(e.knock.x) * b;
     if (right) e.knock.x = -Math.abs(e.knock.x) * b;
     if (up) e.knock.y = Math.abs(e.knock.y) * b;
     if (down) e.knock.y = -Math.abs(e.knock.y) * b;
-    // 벽 충돌 피해: 벽에 닿기 직전 속도에 비례
-    var speed = e.lastSpeed || 0;
-    if (speed > MIN_CRASH_SPEED && this.time.now > e.dmgCd) {
+
+    if (impactSpeed > MIN_CRASH_SPEED && this.time.now > e.dmgCd) {
       e.dmgCd = this.time.now + 100;
-      this.damageEnemy(e, (speed - MIN_CRASH_SPEED) * 0.02 * this.stats.colDamageMul);
-      this.impactFx(e.x, e.y, speed);
+      this.damageEnemy(e, (impactSpeed - MIN_CRASH_SPEED) * 0.02 * this.stats.colDamageMul);
+      this.impactFx(e.x, e.y, impactSpeed);
     }
   }
   onPlayerHit(player, e) {
@@ -607,7 +695,7 @@ class MainScene extends Phaser.Scene {
     this.vibe(60);
     var dx = e.x - player.x, dy = e.y - player.y;
     var d = Math.hypot(dx, dy) || 1;
-    e.knock.x += (dx / d) * 260; e.knock.y += (dy / d) * 260;
+    this.addKnockback(e, (dx / d) * 260, (dy / d) * 260);
     if (this.hp <= 0) this.gameOver();
   }
 
@@ -626,7 +714,6 @@ class MainScene extends Phaser.Scene {
       e.knockMul = 1;
     }
     e.knock = new Phaser.Math.Vector2(0, 0);
-    e.lastSpeed = 0;
     e.dmgCd = this.time.now + 500;
     e.setDepth(5);
     e.setCollideWorldBounds(true);
@@ -653,6 +740,7 @@ class MainScene extends Phaser.Scene {
   }
   onWaveClear() {
     this.selecting = true;
+    this.cancelActiveInput();
     this.physics.world.pause();
     this.combo = 0;
     this.comboText.setText('');
@@ -738,7 +826,7 @@ class MainScene extends Phaser.Scene {
   /* ---------- 종료 ---------- */
   gameOver() {
     this.over = true;
-    this.charging = false;
+    this.cancelActiveInput();
     this.vibe(120);
     this.physics.world.pause();
     var best = getBestWave();
@@ -854,7 +942,7 @@ class MainScene extends Phaser.Scene {
   /* ---------- 매 프레임 ---------- */
   update(time, delta) {
     var dt = delta / 1000;
-    if (this.over) return;
+    if (!this.isGameplayInputEnabled()) return;
     this.cooldown = Math.max(0, this.cooldown - dt);
 
     // 이동 (차징 중 감속)
@@ -883,13 +971,25 @@ class MainScene extends Phaser.Scene {
     var self = this;
     this.enemies.children.iterate(function (e) {
       if (!e || !e.active || !e.knock) return;
-      var damp = Math.pow(0.9, dt * 60);
-      e.knock.x *= damp; e.knock.y *= damp;
+      var damp = Math.pow(KNOCK_DAMPING, dt * 60);
+      e.knock.x *= damp;
+      e.knock.y *= damp;
+      var knockSpeed = e.knock.length();
+      if (knockSpeed < KNOCK_STOP_SPEED) {
+        e.knock.set(0, 0);
+        knockSpeed = 0;
+      }
+
       var dirX = self.player.x - e.x, dirY = self.player.y - e.y;
       var dist = Math.hypot(dirX, dirY) || 1;
-      var ctrl = e.knock.length() > 60 ? e.speed * 0.15 : e.speed;
+      // Smoothly reduce pursuit control as knockback becomes stronger.
+      var knockInfluence = Phaser.Math.Clamp(
+        (knockSpeed - KNOCK_CONTROL_START) / (KNOCK_CONTROL_END - KNOCK_CONTROL_START),
+        0, 1
+      );
+      var ctrlFactor = 1 - (1 - KNOCK_CONTROL_MIN) * knockInfluence;
+      var ctrl = e.speed * ctrlFactor;
       e.body.setVelocity((dirX / dist) * ctrl + e.knock.x, (dirY / dist) * ctrl + e.knock.y);
-      e.lastSpeed = e.body.velocity.length(); // 피격 직전 속도 기록
     });
 
     // 투사체: 사거리 끝/벽 도달 시 폭발, 잔상
