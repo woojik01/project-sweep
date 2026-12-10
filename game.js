@@ -12,6 +12,12 @@ var WALL = 40;
 var MIN_CRASH_SPEED = 150;  // 이 속도 이하의 충돌은 피해 없음 [초안]
 var CHARGE_MAX = 1.2;       // 최대 차징 시간(초) [초안]
 var FIRE_COOLDOWN = 0.25;   // 발사 쿨타임(초) [초안]
+var KNOCK_DAMPING = 0.9;     // 60 FPS 기준 넉백 감쇠율
+var KNOCK_CONTROL_START = 30;
+var KNOCK_CONTROL_END = 60;
+var KNOCK_CONTROL_MIN = 0.15;
+var KNOCK_MAX_SPEED = 1500;
+var KNOCK_STOP_SPEED = 6;
 
 /* ---------- 환경 판별 & 설정 ---------- */
 var HAS_TOUCH = (navigator.maxTouchPoints || 0) > 0 || 'ontouchstart' in window;
@@ -496,15 +502,25 @@ class MainScene extends Phaser.Scene {
       var d = Math.sqrt(d2) || 1;
       var falloff = 1 - 0.65 * Math.min(1, d / radius);
       var imp = force * falloff * e.knockMul;
-      e.knock.x += (dx / d) * imp;
-      e.knock.y += (dy / d) * imp;
+      self.addKnockback(e, (dx / d) * imp, (dy / d) * imp);
       // 약한 직접 피해 [초안: 주 피해는 충돌에서 발생]
       self.damageEnemy(e, 0.3 + 1.2 * charge);
     });
     if (charge > 0.6) this.hitstop(45);
   }
 
-  /* ---------- 피해/처치 ---------- */
+  /* ---------- 넉백/피해/처치 ---------- */
+  addKnockback(e, x, y) {
+    if (!e || !e.active || !e.knock) return;
+    e.knock.x += x;
+    e.knock.y += y;
+    var speed = e.knock.length();
+    if (speed > KNOCK_MAX_SPEED) {
+      var scale = KNOCK_MAX_SPEED / speed;
+      e.knock.x *= scale;
+      e.knock.y *= scale;
+    }
+  }
   damageEnemy(e, dmg) {
     if (!e.active) return;
     e.hp -= dmg;
@@ -590,8 +606,8 @@ class MainScene extends Phaser.Scene {
       e1.dmgCd = e2.dmgCd = this.time.now + 120;
       // Transfer part of the impact as knockback.
       var transfer = Math.min(approach, 900) * 0.45;
-      e2.knock.x += nx * transfer * 0.7; e2.knock.y += ny * transfer * 0.7;
-      e1.knock.x -= nx * transfer * 0.3; e1.knock.y -= ny * transfer * 0.3;
+      this.addKnockback(e2, nx * transfer * 0.7, ny * transfer * 0.7);
+      this.addKnockback(e1, -nx * transfer * 0.3, -ny * transfer * 0.3);
       this.damageEnemy(e1, dmg);
       this.damageEnemy(e2, dmg);
       this.impactFx((e1.x + e2.x) / 2, (e1.y + e2.y) / 2, approach);
@@ -632,7 +648,7 @@ class MainScene extends Phaser.Scene {
     this.vibe(60);
     var dx = e.x - player.x, dy = e.y - player.y;
     var d = Math.hypot(dx, dy) || 1;
-    e.knock.x += (dx / d) * 260; e.knock.y += (dy / d) * 260;
+    this.addKnockback(e, (dx / d) * 260, (dy / d) * 260);
     if (this.hp <= 0) this.gameOver();
   }
 
@@ -907,11 +923,24 @@ class MainScene extends Phaser.Scene {
     var self = this;
     this.enemies.children.iterate(function (e) {
       if (!e || !e.active || !e.knock) return;
-      var damp = Math.pow(0.9, dt * 60);
-      e.knock.x *= damp; e.knock.y *= damp;
+      var damp = Math.pow(KNOCK_DAMPING, dt * 60);
+      e.knock.x *= damp;
+      e.knock.y *= damp;
+      var knockSpeed = e.knock.length();
+      if (knockSpeed < KNOCK_STOP_SPEED) {
+        e.knock.set(0, 0);
+        knockSpeed = 0;
+      }
+
       var dirX = self.player.x - e.x, dirY = self.player.y - e.y;
       var dist = Math.hypot(dirX, dirY) || 1;
-      var ctrl = e.knock.length() > 60 ? e.speed * 0.15 : e.speed;
+      // Smoothly reduce pursuit control as knockback becomes stronger.
+      var knockInfluence = Phaser.Math.Clamp(
+        (knockSpeed - KNOCK_CONTROL_START) / (KNOCK_CONTROL_END - KNOCK_CONTROL_START),
+        0, 1
+      );
+      var ctrlFactor = 1 - (1 - KNOCK_CONTROL_MIN) * knockInfluence;
+      var ctrl = e.speed * ctrlFactor;
       e.body.setVelocity((dirX / dist) * ctrl + e.knock.x, (dirY / dist) * ctrl + e.knock.y);
     });
 
