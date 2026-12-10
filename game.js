@@ -330,6 +330,9 @@ class MainScene extends Phaser.Scene {
     this.input.on('pointerdown', this.onPointerDown, this);
     this.input.on('pointermove', this.onPointerMove, this);
     this.input.on('pointerup', this.onPointerUp, this);
+    this.input.on('pointerupoutside', this.onPointerUp, this);
+    this.input.on('gameout', this.cancelActiveInput, this);
+    this.game.events.on('blur', this.cancelActiveInput, this);
     this.aimG = this.markWorld(this.add.graphics()).setDepth(9);
     // 가상 조이스틱 시각화 (터치 기기)
     var mkStick = (color) => {
@@ -342,8 +345,20 @@ class MainScene extends Phaser.Scene {
     this.stickAim = mkStick(0xf0f1f2);
     // 화면 크기 변경 대응 + 전체화면 단축키
     this.scale.on('resize', this.onResize, this);
-    this.events.once('shutdown', () => this.scale.off('resize', this.onResize, this));
-    this.input.keyboard.on('keydown-F', () => { if (!this.over && !this.selecting) toggleFullscreen(this); });
+    this.fullscreenKeyHandler = () => {
+      if (this.isGameplayInputEnabled()) toggleFullscreen(this);
+    };
+    this.input.keyboard.on('keydown-F', this.fullscreenKeyHandler);
+    this.events.once('shutdown', () => {
+      this.scale.off('resize', this.onResize, this);
+      this.input.off('pointerdown', this.onPointerDown, this);
+      this.input.off('pointermove', this.onPointerMove, this);
+      this.input.off('pointerup', this.onPointerUp, this);
+      this.input.off('pointerupoutside', this.onPointerUp, this);
+      this.input.off('gameout', this.cancelActiveInput, this);
+      this.game.events.off('blur', this.cancelActiveInput, this);
+      this.input.keyboard.off('keydown-F', this.fullscreenKeyHandler);
+    });
 
     // 그룹/충돌
     this.enemies = this.physics.add.group();
@@ -399,8 +414,32 @@ class MainScene extends Phaser.Scene {
   }
 
   /* ---------- 입력 (멀티터치: 이동 + 차징/발사 조이스틱 동시) ---------- */
+  isGameplayInputEnabled() {
+    return !this.over && !this.selecting;
+  }
+  cancelActiveInput() {
+    this.chargePointerId = null;
+    this.charging = false;
+    this.charge = 0;
+    this.aimTouch = false;
+    this.aimBase = null;
+    this.aimVec.set(0, 0);
+    this.joyPointerId = null;
+    this.joyBase = null;
+    this.joyVec.set(0, 0);
+    if (this.stickMove) {
+      this.stickMove.base.setVisible(false);
+      this.stickMove.thumb.setVisible(false);
+    }
+    if (this.stickAim) {
+      this.stickAim.base.setVisible(false);
+      this.stickAim.thumb.setVisible(false);
+    }
+    if (this.aimG) this.aimG.clear();
+    if (this.player && this.player.body) this.player.setVelocity(0, 0);
+  }
   onPointerDown(p) {
-    if (this.over || this.selecting) return;
+    if (!this.isGameplayInputEnabled()) return;
     if (p.wasTouch && TOUCH_UI && p.x < this.scale.width / 2 && this.joyPointerId === null) {
       // 왼쪽 화면: 이동 조이스틱 (UI 좌표 = 버퍼 픽셀)
       this.joyPointerId = p.id;
@@ -427,6 +466,7 @@ class MainScene extends Phaser.Scene {
     }
   }
   onPointerMove(p) {
+    if (!this.isGameplayInputEnabled()) return;
     if (p.id === this.joyPointerId && this.joyBase) {
       var dx = p.x - this.joyBase.x, dy = p.y - this.joyBase.y;
       var d = Math.hypot(dx, dy);
@@ -452,17 +492,24 @@ class MainScene extends Phaser.Scene {
   }
   onPointerUp(p) {
     if (p.id === this.joyPointerId) {
-      this.joyPointerId = null; this.joyBase = null; this.joyVec.set(0, 0);
-      this.stickMove.base.setVisible(false); this.stickMove.thumb.setVisible(false);
+      this.joyPointerId = null;
+      this.joyBase = null;
+      this.joyVec.set(0, 0);
+      this.stickMove.base.setVisible(false);
+      this.stickMove.thumb.setVisible(false);
       return;
     }
     if (p.id === this.chargePointerId) {
+      var shouldFire = this.charging && this.isGameplayInputEnabled();
       this.chargePointerId = null;
-      this.aimTouch = false; this.aimBase = null;
-      this.stickAim.base.setVisible(false); this.stickAim.thumb.setVisible(false);
-      if (this.charging && !this.over && !this.selecting) this.fire();
+      this.aimTouch = false;
+      this.aimBase = null;
+      this.stickAim.base.setVisible(false);
+      this.stickAim.thumb.setVisible(false);
+      if (shouldFire) this.fire();
       this.charging = false;
       this.charge = 0;
+      this.aimVec.set(0, 0);
     }
   }
 
@@ -693,6 +740,7 @@ class MainScene extends Phaser.Scene {
   }
   onWaveClear() {
     this.selecting = true;
+    this.cancelActiveInput();
     this.physics.world.pause();
     this.combo = 0;
     this.comboText.setText('');
@@ -778,7 +826,7 @@ class MainScene extends Phaser.Scene {
   /* ---------- 종료 ---------- */
   gameOver() {
     this.over = true;
-    this.charging = false;
+    this.cancelActiveInput();
     this.vibe(120);
     this.physics.world.pause();
     var best = getBestWave();
@@ -894,7 +942,7 @@ class MainScene extends Phaser.Scene {
   /* ---------- 매 프레임 ---------- */
   update(time, delta) {
     var dt = delta / 1000;
-    if (this.over) return;
+    if (!this.isGameplayInputEnabled()) return;
     this.cooldown = Math.max(0, this.cooldown - dt);
 
     // 이동 (차징 중 감속)
