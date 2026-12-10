@@ -22,6 +22,20 @@ var DPR = Math.min(2, window.devicePixelRatio || 1); // 렌더링 배율: 캔버
 var RES_TEXT = 1;                            // 텍스트 캔버스 해상도(폰트 크기를 버퍼 픽셀로 직접 렌더링)
 
 function uiScale(w, h) { return Phaser.Math.Clamp(Math.min(w, h) / 800, 0.72, 1.5); } // 화면 크기별 UI 배율 (CSS 픽셀 기준)
+function getBestWave() {
+  try {
+    var value = Number(localStorage.getItem('sweep_best'));
+    return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+  } catch (e) { return 0; }
+}
+function saveBestWave(wave) {
+  if (!Number.isFinite(wave) || wave < 0) return;
+  try { localStorage.setItem('sweep_best', String(Math.floor(wave))); } catch (e) { }
+}
+function clearBestWave() {
+  try { localStorage.removeItem('sweep_best'); } catch (e) { }
+}
+
 var Settings = {
   key: 'sweep_cfg',
   cfg: { shake: true, hitstop: true, vibe: true },
@@ -125,7 +139,7 @@ class TitleScene extends Phaser.Scene {
     }).setOrigin(0.5).setDepth(2);
     this.ui.push(eyebrow, logo, subtitle);
 
-    var best = Number(localStorage.getItem('sweep_best') || 0);
+    var best = getBestWave();
     if (best > 0) {
       this.ui.push(this.add.text(cx, top + 104 * us, 'BEST  /  ' + best + ' WAVE', {
         fontSize: Math.round(13 * us) + 'px', color: '#c9cbd0', letterSpacing: 1, resolution: RES_TEXT
@@ -194,7 +208,7 @@ class TitleScene extends Phaser.Scene {
     mkRow('히트스톱', c.hitstop ? '켜짐' : '끔', () => Settings.toggle('hitstop'));
     mkRow('진동', c.vibe ? '켜짐' : '끔', () => Settings.toggle('vibe'));
     mkRow('전체화면', '전환', () => toggleFullscreen(self));
-    mkRow('최고 기록', '초기화', () => { try { localStorage.removeItem('sweep_best'); } catch (e) { } });
+    mkRow('최고 기록', '초기화', () => clearBestWave());
     mkRow('설정 닫기', '닫기', () => { self.settingsOpen = false; });
     var dev = IS_MOBILE ? '모바일 · 터치 조작' : (TOUCH_UI ? '터치 지원 기기' : 'PC · 키보드 / 마우스');
     this.ui.push(this.add.text(cx, cy + ph / 2 - 20 * us, dev, {
@@ -329,7 +343,8 @@ class MainScene extends Phaser.Scene {
     this.enemies = this.physics.add.group();
     this.projectiles = this.physics.add.group();
     this.physics.add.overlap(this.projectiles, this.enemies, this.onProjHit, null, this);
-    this.physics.add.overlap(this.enemies, this.enemies, this.onEnemyEnemy, null, this);
+    // Collider separates overlapping enemy bodies; callback handles impact damage/chain transfer.
+    this.physics.add.collider(this.enemies, this.enemies, this.onEnemyEnemy, this.processEnemyCollision, this);
     this.physics.add.overlap(this.player, this.enemies, this.onPlayerHit, null, this);
     world.on('worldbounds', this.onWorldBounds, this);
 
@@ -534,14 +549,23 @@ class MainScene extends Phaser.Scene {
     this.explode(proj.x, proj.y, proj.charge);
     proj.destroy();
   }
+  processEnemyCollision(e1, e2) {
+    if (!e1 || !e2 || !e1.active || !e2.active || !e1.body || !e2.body || !e1.knock || !e2.knock) return false;
+    var dx = e2.x - e1.x, dy = e2.y - e1.y;
+    var distance = Math.hypot(dx, dy) || 1;
+    var nx = dx / distance, ny = dy / distance;
+    var rvx = e2.body.velocity.x - e1.body.velocity.x;
+    var rvy = e2.body.velocity.y - e1.body.velocity.y;
+    // Capture approach speed before Arcade Physics separates the bodies.
+    this.enemyImpactSpeed = Math.max(0, -(rvx * nx + rvy * ny));
+    return true;
+  }
   onEnemyEnemy(e1, e2) {
-    if (!e1.knock || !e2.knock) return;
+    if (!e1 || !e2 || !e1.active || !e2.active || !e1.body || !e2.body || !e1.knock || !e2.knock) return;
     var dx = e2.x - e1.x, dy = e2.y - e1.y;
     var d = Math.hypot(dx, dy) || 1;
     var nx = dx / d, ny = dy / d;
-    var rvx = e2.body.velocity.x - e1.body.velocity.x;
-    var rvy = e2.body.velocity.y - e1.body.velocity.y;
-    var approach = -(rvx * nx + rvy * ny);
+    var approach = this.enemyImpactSpeed || 0;
     if (approach > MIN_CRASH_SPEED && this.time.now > e1.dmgCd && this.time.now > e2.dmgCd) {
       var dmg = (approach - MIN_CRASH_SPEED) * 0.012 * this.stats.colDamageMul;
       e1.dmgCd = e2.dmgCd = this.time.now + 120;
@@ -552,11 +576,9 @@ class MainScene extends Phaser.Scene {
       this.damageEnemy(e1, dmg);
       this.damageEnemy(e2, dmg);
       this.impactFx((e1.x + e2.x) / 2, (e1.y + e2.y) / 2, approach);
-    } else {
-      // 느린 접촉은 가볍게 밀어내기만
-      e1.knock.x -= nx * 30; e1.knock.y -= ny * 30;
-      e2.knock.x += nx * 30; e2.knock.y += ny * 30;
     }
+    // Low-speed overlap is resolved by the Arcade Physics collider; do not
+    // add per-frame artificial impulses, which can make enemies jitter.
   }
   onWorldBounds(body, up, down, left, right) {
     var e = body.gameObject;
@@ -719,8 +741,8 @@ class MainScene extends Phaser.Scene {
     this.charging = false;
     this.vibe(120);
     this.physics.world.pause();
-    var best = Number(localStorage.getItem('sweep_best') || 0);
-    if (this.wave > best) localStorage.setItem('sweep_best', String(this.wave));
+    var best = getBestWave();
+    if (this.wave > best) saveBestWave(this.wave);
     var w = this.scale.width, h = this.scale.height, cx = w / 2, cy = h / 2; // 버퍼(디바이스) 픽셀 기준
     var ui = this.us;
     this.markUi(this.add.rectangle(cx, cy, w, h, 0x090a0c, 0.82).setScrollFactor(0).setDepth(200));
