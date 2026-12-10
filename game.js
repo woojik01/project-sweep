@@ -601,18 +601,25 @@ class MainScene extends Phaser.Scene {
   onWorldBounds(body, up, down, left, right) {
     var e = body.gameObject;
     if (!e || !e.knock || !this.enemies.contains(e)) return;
-    // 넉백 성분 벽 반사 (바운스는 수동 처리)
+
+    // Only the knockback component directed into the contacted wall can cause impact damage.
+    var impactSpeed = 0;
+    if (left) impactSpeed = Math.max(impactSpeed, -e.knock.x);
+    if (right) impactSpeed = Math.max(impactSpeed, e.knock.x);
+    if (up) impactSpeed = Math.max(impactSpeed, -e.knock.y);
+    if (down) impactSpeed = Math.max(impactSpeed, e.knock.y);
+
+    // Reflect only the knockback component; ordinary enemy pursuit is not reflected.
     var b = 0.5;
     if (left) e.knock.x = Math.abs(e.knock.x) * b;
     if (right) e.knock.x = -Math.abs(e.knock.x) * b;
     if (up) e.knock.y = Math.abs(e.knock.y) * b;
     if (down) e.knock.y = -Math.abs(e.knock.y) * b;
-    // 벽 충돌 피해: 벽에 닿기 직전 속도에 비례
-    var speed = e.lastSpeed || 0;
-    if (speed > MIN_CRASH_SPEED && this.time.now > e.dmgCd) {
+
+    if (impactSpeed > MIN_CRASH_SPEED && this.time.now > e.dmgCd) {
       e.dmgCd = this.time.now + 100;
-      this.damageEnemy(e, (speed - MIN_CRASH_SPEED) * 0.02 * this.stats.colDamageMul);
-      this.impactFx(e.x, e.y, speed);
+      this.damageEnemy(e, (impactSpeed - MIN_CRASH_SPEED) * 0.02 * this.stats.colDamageMul);
+      this.impactFx(e.x, e.y, impactSpeed);
     }
   }
   onPlayerHit(player, e) {
@@ -644,7 +651,6 @@ class MainScene extends Phaser.Scene {
       e.knockMul = 1;
     }
     e.knock = new Phaser.Math.Vector2(0, 0);
-    e.lastSpeed = 0;
     e.dmgCd = this.time.now + 500;
     e.setDepth(5);
     e.setCollideWorldBounds(true);
@@ -907,7 +913,6 @@ class MainScene extends Phaser.Scene {
       var dist = Math.hypot(dirX, dirY) || 1;
       var ctrl = e.knock.length() > 60 ? e.speed * 0.15 : e.speed;
       e.body.setVelocity((dirX / dist) * ctrl + e.knock.x, (dirY / dist) * ctrl + e.knock.y);
-      e.lastSpeed = e.body.velocity.length(); // 피격 직전 속도 기록
     });
 
     // 투사체: 사거리 끝/벽 도달 시 폭발, 잔상
