@@ -342,8 +342,9 @@ class MainScene extends Phaser.Scene {
     // 그룹/충돌
     this.enemies = this.physics.add.group();
     this.projectiles = this.physics.add.group();
+    this.enemyImpactPairs = new WeakMap();
     this.physics.add.overlap(this.projectiles, this.enemies, this.onProjHit, null, this);
-    // Collider separates overlapping enemy bodies; callback handles impact damage/chain transfer.
+    // Collider separates overlapping enemy bodies; impact data is stored per enemy pair.
     this.physics.add.collider(this.enemies, this.enemies, this.onEnemyEnemy, this.processEnemyCollision, this);
     this.physics.add.overlap(this.player, this.enemies, this.onPlayerHit, null, this);
     world.on('worldbounds', this.onWorldBounds, this);
@@ -556,20 +557,38 @@ class MainScene extends Phaser.Scene {
     var nx = dx / distance, ny = dy / distance;
     var rvx = e2.body.velocity.x - e1.body.velocity.x;
     var rvy = e2.body.velocity.y - e1.body.velocity.y;
-    // Capture approach speed before Arcade Physics separates the bodies.
-    this.enemyImpactSpeed = Math.max(0, -(rvx * nx + rvy * ny));
+    // Capture the pre-separation impact data for this exact pair.
+    var pairData = this.enemyImpactPairs.get(e1);
+    if (!pairData) {
+      pairData = new WeakMap();
+      this.enemyImpactPairs.set(e1, pairData);
+    }
+    pairData.set(e2, {
+      approach: Math.max(0, -(rvx * nx + rvy * ny)),
+      nx: nx,
+      ny: ny
+    });
     return true;
+  }
+  takeEnemyCollisionData(e1, e2) {
+    var pairData = this.enemyImpactPairs.get(e1);
+    if (!pairData) return null;
+    var data = pairData.get(e2) || null;
+    pairData.delete(e2);
+    return data;
   }
   onEnemyEnemy(e1, e2) {
     if (!e1 || !e2 || !e1.active || !e2.active || !e1.body || !e2.body || !e1.knock || !e2.knock) return;
-    var dx = e2.x - e1.x, dy = e2.y - e1.y;
-    var d = Math.hypot(dx, dy) || 1;
-    var nx = dx / d, ny = dy / d;
-    var approach = this.enemyImpactSpeed || 0;
+    var collision = this.takeEnemyCollisionData(e1, e2);
+    if (!collision) return;
+
+    // Use the approach vector captured before the collider separates the bodies.
+    var approach = collision.approach;
+    var nx = collision.nx, ny = collision.ny;
     if (approach > MIN_CRASH_SPEED && this.time.now > e1.dmgCd && this.time.now > e2.dmgCd) {
       var dmg = (approach - MIN_CRASH_SPEED) * 0.012 * this.stats.colDamageMul;
       e1.dmgCd = e2.dmgCd = this.time.now + 120;
-      // 넉백 일부 전달 + 날아가는 쪽 감속
+      // Transfer part of the impact as knockback.
       var transfer = Math.min(approach, 900) * 0.45;
       e2.knock.x += nx * transfer * 0.7; e2.knock.y += ny * transfer * 0.7;
       e1.knock.x -= nx * transfer * 0.3; e1.knock.y -= ny * transfer * 0.3;
@@ -577,8 +596,7 @@ class MainScene extends Phaser.Scene {
       this.damageEnemy(e2, dmg);
       this.impactFx((e1.x + e2.x) / 2, (e1.y + e2.y) / 2, approach);
     }
-    // Low-speed overlap is resolved by the Arcade Physics collider; do not
-    // add per-frame artificial impulses, which can make enemies jitter.
+    // Low-speed overlap is resolved by the Arcade Physics collider.
   }
   onWorldBounds(body, up, down, left, right) {
     var e = body.gameObject;
