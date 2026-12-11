@@ -173,6 +173,156 @@ async function main() {
   await waitFor('처치 후 프레임 진행', () => game.loop.frame > f0 + 10, 4000);
   console.log('OK special 적 처치 + 트윈 정리');
 
+  // ===== P1 회귀 테스트 (신규) =====
+
+  // --- P1-6: onProjHit dead 플래그로 중복 폭발 방지 ---
+  {
+    const realExplode = main.explode.bind(main);
+    let explodeCalls = 0;
+    main.explode = (x, y, c) => { explodeCalls++; realExplode(x, y, c); };
+    try {
+      const stubProj = {
+        dead: false,
+        x: main.player.x + 800, y: main.player.y + 200, charge: 0.5,
+        destroy() { this.dead = true; }
+      };
+      main.onProjHit(stubProj, null);
+      if (explodeCalls !== 1) throw new Error('P1-6 실패: 첫 충돌에서 폭발 1회여야 함 (호출 ' + explodeCalls + ')');
+      main.onProjHit(stubProj, null);
+      if (explodeCalls !== 1) throw new Error('P1-6 실패: dead 플래그 없이 중복 폭발 (호출 ' + explodeCalls + ')');
+      if (stubProj.dead !== true) throw new Error('P1-6 실패: dead 플래그 미설정');
+    } finally {
+      delete main.explode; // own property 제거 → 원본 프로토타입 메서드 복원
+    }
+    console.log('OK P1-6 투사체 중복 폭발 방지');
+  }
+
+  // --- P1-5: 월드 경계 충돌 — 넉백 반사 + 속도 비례 피해 ---
+  {
+    const wallEnemy = main.spawnEnemy(main.player.x + 400, main.player.y, 'human');
+    wallEnemy.hp = 100;
+    wallEnemy.dmgCd = 0;
+    wallEnemy.body.reset(main.physics.world.bounds.right - 60, main.player.y);
+    wallEnemy.knock.set(500, 0); // 500 > MIN_CRASH_SPEED(150) → 피해 + 반사
+    main.onWorldBounds(wallEnemy.body, false, false, false, true);
+    if (Math.abs(wallEnemy.knock.x - (-250)) > 0.001) {
+      throw new Error('P1-5 실패: 넉백 반사값 이상 (' + wallEnemy.knock.x + ', 기대 -250 = -500×0.5)');
+    }
+    if (wallEnemy.active && Math.abs(wallEnemy.hp - 93) > 0.001) {
+      throw new Error('P1-5 실패: 벽 충돌 피해 이상 (hp ' + wallEnemy.hp + ', 기대 93 = 100-(500-150)×0.02)');
+    }
+    wallEnemy.dmgCd = 0;
+    wallEnemy.knock.set(100, 0); // 100 < 150 → 반사만, 피해 없음
+    const hpLowBefore = wallEnemy.hp;
+    main.onWorldBounds(wallEnemy.body, false, false, false, true);
+    if (Math.abs(wallEnemy.knock.x - (-50)) > 0.001) {
+      throw new Error('P1-5 실패: 저속 반사값 이상 (' + wallEnemy.knock.x + ', 기대 -50)');
+    }
+    if (wallEnemy.active && wallEnemy.hp !== hpLowBefore) {
+      throw new Error('P1-5 실패: 최소 속도 미만인데 피해 발생');
+    }
+    console.log('OK P1-5 월드 경계 반사 + 속도 비례 피해');
+  }
+
+  // --- P1-3: 적↔적 충돌 — 피해 + 넉백 전달 + 페어 쿨다운 (PR #3 로직 회귀 가드) ---
+  {
+    const eA = main.spawnEnemy(1500, 1000, 'human');
+    const eB = main.spawnEnemy(1500, 1000, 'human');
+    eA.hp = 100; eB.hp = 100;
+    slam(eA, 1500, 1000, 0, 0);
+    slam(eB, 1560, 1000, -600, 0); // eB가 eA를 향해 600으로 접근
+    main.processEnemyCollision(eA, eB); // 분리 전 접근 속도 캡처 (body.velocity 기준)
+    eA.knock.set(0, 0);
+    eB.knock.set(0, 0); // slam 관성 제거 — 순수 전달량만 단언
+    main.onEnemyEnemy(eA, eB);
+    const dmgExpected = (600 - 150) * 0.012; // 5.4
+    const knockB = 600 * 0.45 * 0.7;         // 189 (피충돌측)
+    const knockA = -600 * 0.45 * 0.3;        // -81 (충돌측 반동)
+    if (eA.active && Math.abs(eA.hp - (100 - dmgExpected)) > 0.01) {
+      throw new Error('P1-3 실패: eA 피해 (hp ' + eA.hp.toFixed(2) + ', 기대 ' + (100 - dmgExpected) + ')');
+    }
+    if (eB.active && Math.abs(eB.hp - (100 - dmgExpected)) > 0.01) {
+      throw new Error('P1-3 실패: eB 피해 (hp ' + eB.hp.toFixed(2) + ')');
+    }
+    if (eA.active && Math.abs(eA.knock.x - knockA) > 0.01) {
+      throw new Error('P1-3 실패: eA 넉백 전달 (' + eA.knock.x + ', 기대 ' + knockA + ')');
+    }
+    if (eB.active && Math.abs(eB.knock.x - knockB) > 0.01) {
+      throw new Error('P1-3 실패: eB 넉백 전달 (' + eB.knock.x + ', 기대 ' + knockB + ')');
+    }
+    if (main.getEnemyPairCooldown(eA, eB) === 0) throw new Error('P1-3 실패: 페어 쿨다운 미설정');
+    main.processEnemyCollision(eA, eB);
+    main.onEnemyEnemy(eA, eB); // 쿨다운 내 재충돌
+    if (eA.active && Math.abs(eA.hp - (100 - dmgExpected)) > 0.01) {
+      throw new Error('P1-3 실패: 쿨다운 내 중복 피해');
+    }
+    console.log('OK P1-3 적↔적 피해 ' + dmgExpected + ' + 넉백 전달(' + knockB + '/' + knockA + ') + 쿨다운');
+  }
+
+  // --- P1-1: 플레이어 피격 — HP 감소, 무적 1.2초, 연속 피해 차단 ---
+  {
+    const hitEnemy = main.spawnEnemy(main.player.x + 600, main.player.y, 'human');
+    main.physics.world.pause(); // 오버랩 콜백 차단: 직접 호출만 판정
+    try {
+      main.hp = 3;
+      main.iframes = 0;
+      const t0 = main.time.now;
+      main.onPlayerHit(main.player, hitEnemy);
+      if (main.hp !== 2) throw new Error('P1-1 실패: 첫 피격 후 HP ' + main.hp + ' (기대 2)');
+      const iframeDur = main.iframes - t0;
+      if (Math.abs(iframeDur - 1200) > 1) throw new Error('P1-1 실패: 무적 시간 ' + iframeDur + 'ms (기대 1200ms)');
+      main.onPlayerHit(main.player, hitEnemy);
+      if (main.hp !== 2) throw new Error('P1-1 실패: 무적 시간 중 연속 피해 차단 실패 (HP ' + main.hp + ')');
+      await waitFor('무적 시간 경과', () => main.time.now >= main.iframes, 6000);
+      main.onPlayerHit(main.player, hitEnemy);
+      if (main.hp !== 1) throw new Error('P1-1 실패: 무적 해제 후 피격 미반영 (HP ' + main.hp + ')');
+    } finally {
+      main.physics.world.resume();
+    }
+    console.log('OK P1-1 플레이어 피격 (HP 3→2→2 차단→1, 무적 1200ms)');
+  }
+
+  // --- P1-4: 웨이브 클리어 → 강화 선택 → 효과 적용 → 다음 웨이브 ---
+  {
+    makeInvincible(main);
+    const waveBefore = main.wave;
+    const statsBefore = JSON.stringify(main.stats);
+    let guard = 0;
+    for (;;) {
+      const alive = main.enemies.getChildren().filter((e) => e.active);
+      if (alive.length === 0 || guard++ > 10) break;
+      alive.forEach((e) => main.damageEnemy(e, 99999));
+      await sleep(30);
+    }
+    await waitFor('웨이브 클리어 진입', () => main.selecting === true, 8000);
+    await waitFor('강화 카드 3장 표시', () =>
+      main.selectUi.filter((o) => o.input && o.depth === 203).length >= 3, 8000);
+    const cards = main.selectUi.filter((o) => o.input && o.depth === 203);
+    cards[0].emit('pointerdown');
+    if (main.selecting !== false) throw new Error('P1-4 실패: 카드 선택 후 selecting 미해제');
+    if (main.physics.world.isPaused) throw new Error('P1-4 실패: 선택 후 물리 재개 실패');
+    if (main.wave !== waveBefore + 1) throw new Error('P1-4 실패: 웨이브 미진행 (' + waveBefore + '→' + main.wave + ')');
+    if (main.enemies.getLength() === 0) throw new Error('P1-4 실패: 다음 웨이브 적 미스폰');
+    if (JSON.stringify(main.stats) === statsBefore) throw new Error('P1-4 실패: 강화 효과 미적용');
+    console.log('OK P1-4 웨이브 클리어 → 강화 적용 → 웨이브 ' + waveBefore + '→' + main.wave);
+  }
+
+  // --- P1-2: 게임 오버 — HP 0 진입, 물리 정지, 최고 기록 저장 ---
+  {
+    const goEnemy = main.enemies.getFirstAlive() ||
+      main.spawnEnemy(main.player.x + 300, main.player.y, 'human');
+    main.hp = 1;
+    main.iframes = 0;
+    main.onPlayerHit(main.player, goEnemy);
+    if (main.over !== true) throw new Error('P1-2 실패: HP 0에서 게임 오버 미진입');
+    if (!main.physics.world.isPaused) throw new Error('P1-2 실패: 게임 오버 후 물리 미정지');
+    const savedBest = window.localStorage.getItem('sweep_best');
+    if (savedBest !== String(main.wave)) {
+      throw new Error('P1-2 실패: 최고 기록 미저장 (저장값 ' + savedBest + ', 웨이브 ' + main.wave + ')');
+    }
+    console.log('OK P1-2 게임 오버 진입 + 물리 정지 + 최고 기록 저장(' + savedBest + ' 웨이브)');
+  }
+
   // --- DPR 변경 → 버퍼/카메라 동기화 → 원상 복구 ---
   const savedViewport = captureViewport(window);
   const zoomBefore = main.cameras.main.zoom;
