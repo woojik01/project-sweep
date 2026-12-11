@@ -868,8 +868,9 @@ class MainScene extends Phaser.Scene {
     // Collider separates overlapping enemy bodies; impact data is stored per enemy pair.
     this.physics.add.collider(this.enemies, this.enemies, this.onEnemyEnemy, this.processEnemyCollision, this);
     this.physics.add.overlap(this.player, this.enemies, this.onPlayerHit, null, this);
-    this.physics.add.collider(this.props, this.enemies);
+    this.physics.add.collider(this.props, this.enemies, this.onPropEnemy, this.processPropCollision, this);
     this.physics.add.collider(this.props, this.props);
+    this.physics.add.collider(this.player, this.props);
     world.on('worldbounds', this.onWorldBounds, this);
 
     // 파티클 (공용 이미터): 시안 에너지 / 적 카테고리 색 / 먼지 / 금속 파편
@@ -1005,6 +1006,7 @@ class MainScene extends Phaser.Scene {
       p.setDepth(3);
       p.setCollideWorldBounds(true);
       p.body.onWorldBounds = true;
+      p.body.mass = 4; // 플레이어 밀림·기물끼리 겹침 방지 (충격파 넉백은 knock 벡터로 동작)
       p.body.setCircle(fragile ? 8 : 11, fragile ? 2 : 1, fragile ? 7 : 1);
       this.markWorld(p);
     }
@@ -1334,6 +1336,8 @@ class MainScene extends Phaser.Scene {
       this.comboText.setScale(1.3);
       this.tweens.add({ targets: this.comboText, scale: 1, duration: 150 });
     }
+    // 펄스 트윈 등 대상이 남아있는 반복 트윈이 파괴된 스프라이트를 참조하지 않도록 정리
+    this.tweens.killTweensOf(e);
     e.destroy();
   }
   impactFx(x, y, speed) {
@@ -1431,6 +1435,51 @@ class MainScene extends Phaser.Scene {
       this.impactFx((e1.x + e2.x) / 2, (e1.y + e2.y) / 2, approach);
     }
     // Low-speed overlap is resolved by the Arcade Physics collider.
+  }
+  /* 기물↔적: 적↔적과 동일하게 분리 전 접근 속도를 캡처해 운동량을 전달한다 */
+  processPropCollision(prop, enemy) {
+    if (!prop || !enemy || !prop.active || !enemy.active || !prop.body || !enemy.body || !prop.knock || !enemy.knock) return false;
+    var dx = enemy.x - prop.x, dy = enemy.y - prop.y;
+    var distance = Math.hypot(dx, dy) || 1;
+    var nx = dx / distance, ny = dy / distance;
+    var rvx = enemy.body.velocity.x - prop.body.velocity.x;
+    var rvy = enemy.body.velocity.y - prop.body.velocity.y;
+    var pairData = this.enemyImpactPairs.get(prop);
+    if (!pairData) {
+      pairData = new WeakMap();
+      this.enemyImpactPairs.set(prop, pairData);
+    }
+    pairData.set(enemy, {
+      approach: Math.max(0, -(rvx * nx + rvy * ny)),
+      nx: nx,
+      ny: ny
+    });
+    return true;
+  }
+  onPropEnemy(prop, enemy) {
+    if (!prop || !enemy || !prop.active || !enemy.active || !prop.knock || !enemy.knock) return;
+    var collision = this.takeEnemyCollisionData(prop, enemy);
+    if (!collision) return;
+    var approach = collision.approach;
+    var nx = collision.nx, ny = collision.ny;
+    var now = this.time.now;
+    if (approach > MIN_CRASH_SPEED && now >= this.getEnemyPairCooldown(prop, enemy)) {
+      this.setEnemyPairCooldown(prop, enemy, now + 120);
+      var transfer = Math.min(approach, 900) * 0.45;
+      // 적은 기물에서 멀어지는 방향으로 밀리고, 기물은 그 반대방향 운동량을 받아 감속된다
+      this.addKnockback(enemy, nx * transfer * 0.7, ny * transfer * 0.7);
+      prop.knock.x -= nx * transfer * 0.3;
+      prop.knock.y -= ny * transfer * 0.3;
+      var propSpeed = prop.knock.length();
+      if (propSpeed > KNOCK_MAX_SPEED) {
+        var s = KNOCK_MAX_SPEED / propSpeed;
+        prop.knock.x *= s;
+        prop.knock.y *= s;
+      }
+      this.damageEnemy(enemy, (approach - MIN_CRASH_SPEED) * 0.012 * this.stats.colDamageMul);
+      this.impactFx((prop.x + enemy.x) / 2, (prop.y + enemy.y) / 2, approach);
+      if (prop.fragile && approach > 620) this.breakProp(prop);
+    }
   }
   onWorldBounds(body, up, down, left, right) {
     var e = body.gameObject;
@@ -1738,6 +1787,7 @@ class MainScene extends Phaser.Scene {
   }
   onResize() {
     var us = this.us = uiScale(this.scale.width / DPR, this.scale.height / DPR) * DPR;
+    this.cameras.main.setZoom(DPR); // fitCanvas에서 DPR이 갱신된 경우 월드 카메라 배율도 동기화
     if (this.comboText) this.comboText.setX(this.scale.width / 2).setFontSize(Math.round(28 * us));
     if (this.waveText) this.waveText.setPosition(this.scale.width / 2, Math.round(14 * us));
     if (this.hudWave) this.hudWave.setPosition(27 * us, 58 * us).setFontSize(Math.round(15 * us));
@@ -1754,13 +1804,20 @@ class MainScene extends Phaser.Scene {
     this.gaugeH = (TOUCH_UI ? 14 : 18) * us;
     if (this.gaugeIcon) {
       this.gaugeIcon.setScale(us * (TOUCH_UI ? 0.9 : 1.1));
+      // buildHud와 동일한 기준 유지: 터치 UI는 게이지 아래, PC는 게이지 중앙 높이
       this.gaugeIcon.setPosition(
         this.gaugeX - this.gaugeSegs * (this.gaugeSegW + 3 * us) - (TOUCH_UI ? 16 : 26) * us,
-        this.gaugeY + this.gaugeH / 2
+        TOUCH_UI ? this.gaugeY + this.gaugeH / 2 : this.gaugeY
       );
     }
     if (this.gaugeLabel) {
       this.gaugeLabel.setPosition(this.gaugeX - this.gaugeSegs * (this.gaugeSegW + 3 * us), this.gaugeY - this.gaugeH - 12 * us);
+    }
+    if (this.abilityBtnBg) {
+      var bx = this.scale.width - 78 * us, by = this.scale.height - 84 * us;
+      this.abilityBtn = { x: bx, y: by, r: 44 * us };
+      this.abilityBtnBg.setPosition(bx, by).setRadius(44 * us);
+      this.abilityBtnIcon.setPosition(bx, by);
     }
     this.drawGauge();
     this.drawVignette();
@@ -1774,13 +1831,17 @@ class MainScene extends Phaser.Scene {
     return prefix + (Math.floor(t * fps) % 2);
   }
   updateFacing(sprite, vx, vy, prefix) {
-    var face;
-    if (Math.abs(vx) > Math.abs(vy)) face = 'side';
-    else face = vy > 0 ? 'down' : 'up';
-    if (face !== sprite.face) { sprite.face = face; sprite.animT = 0; }
-    var moving = Math.abs(vx) + Math.abs(vy) > 20;
-    sprite.setTexture(moving ? this.animFrame(prefix + face, sprite.animT, 7) : prefix + face + '0');
-    if (face === 'side') sprite.setFlipX(vx < 0);
+    var speed = Math.abs(vx) + Math.abs(vy);
+    var moving = speed > 20;
+    if (moving) {
+      var face;
+      if (Math.abs(vx) > Math.abs(vy)) face = 'side';
+      else face = vy > 0 ? 'down' : 'up';
+      if (face !== sprite.face) { sprite.face = face; sprite.animT = 0; }
+    }
+    sprite.setTexture(moving ? this.animFrame(prefix + sprite.face, sprite.animT, 7) : prefix + sprite.face + '0');
+    // side에서 다른 방향으로 전환된 뒤 반전 상태가 남지 않도록 매 프레임 확정
+    sprite.setFlipX(sprite.face === 'side' ? vx < 0 : false);
   }
 
   /* ---------- 매 프레임 ---------- */
@@ -1903,8 +1964,9 @@ class MainScene extends Phaser.Scene {
       this.comboText.setText('');
     }
 
-    // 웨이브 클리어 체크
-    if (this.waveStarted && !this.selecting && this.enemies.countActive(true) === 0) {
+    // 웨이브 클리어 체크 + HUD (활성 적 수는 프레임당 1회만 집계)
+    var alive = this.enemies.countActive(true);
+    if (this.waveStarted && !this.selecting && alive === 0) {
       this.onWaveClear();
     }
 
@@ -1914,7 +1976,7 @@ class MainScene extends Phaser.Scene {
     if (this.hardcore) waveLabel = 'HARDCORE · ' + waveLabel;
     if (this.hudWave) this.hudWave.setText(waveLabel);
     if (this.waveText) this.waveText.setText(waveLabel);
-    if (this.hudEnemies) this.hudEnemies.setText('남은 적 ' + this.enemies.countActive(true));
+    if (this.hudEnemies) this.hudEnemies.setText('남은 적 ' + alive);
   }
 }
 
@@ -1944,6 +2006,8 @@ var game = new Phaser.Game({
 
 function fitCanvas() {
   if (window.innerWidth < 1 || window.innerHeight < 1) return; // 최소화 등 비정상 크기 무시
+  // 브라우저 확대·모니터 이동 등으로 devicePixelRatio가 바뀌면 버퍼 배율도 갱신
+  DPR = Math.min(2, window.devicePixelRatio || 1);
   game.scale.setGameSize(Math.round(window.innerWidth * DPR), Math.round(window.innerHeight * DPR));
   game.scale.setZoom(1 / DPR);
   var c = game.canvas;
