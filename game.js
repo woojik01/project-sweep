@@ -364,6 +364,7 @@ class MainScene extends Phaser.Scene {
     this.enemies = this.physics.add.group();
     this.projectiles = this.physics.add.group();
     this.enemyImpactPairs = new WeakMap();
+    this.enemyCollisionCooldowns = new WeakMap();
     this.physics.add.overlap(this.projectiles, this.enemies, this.onProjHit, null, this);
     // Collider separates overlapping enemy bodies; impact data is stored per enemy pair.
     this.physics.add.collider(this.enemies, this.enemies, this.onEnemyEnemy, this.processEnemyCollision, this);
@@ -640,6 +641,25 @@ class MainScene extends Phaser.Scene {
     pairData.delete(e2);
     return data;
   }
+  getEnemyPairCooldown(e1, e2) {
+    var pairData = this.enemyCollisionCooldowns.get(e1);
+    return pairData ? (pairData.get(e2) || 0) : 0;
+  }
+  setEnemyPairCooldown(e1, e2, until) {
+    var firstPairs = this.enemyCollisionCooldowns.get(e1);
+    if (!firstPairs) {
+      firstPairs = new WeakMap();
+      this.enemyCollisionCooldowns.set(e1, firstPairs);
+    }
+    var secondPairs = this.enemyCollisionCooldowns.get(e2);
+    if (!secondPairs) {
+      secondPairs = new WeakMap();
+      this.enemyCollisionCooldowns.set(e2, secondPairs);
+    }
+    // Store both directions so callback argument order cannot bypass the cooldown.
+    firstPairs.set(e2, until);
+    secondPairs.set(e1, until);
+  }
   onEnemyEnemy(e1, e2) {
     if (!e1 || !e2 || !e1.active || !e2.active || !e1.body || !e2.body || !e1.knock || !e2.knock) return;
     var collision = this.takeEnemyCollisionData(e1, e2);
@@ -648,9 +668,10 @@ class MainScene extends Phaser.Scene {
     // Use the approach vector captured before the collider separates the bodies.
     var approach = collision.approach;
     var nx = collision.nx, ny = collision.ny;
-    if (approach > MIN_CRASH_SPEED && this.time.now > e1.dmgCd && this.time.now > e2.dmgCd) {
+    var now = this.time.now;
+    if (approach > MIN_CRASH_SPEED && now >= this.getEnemyPairCooldown(e1, e2)) {
       var dmg = (approach - MIN_CRASH_SPEED) * 0.012 * this.stats.colDamageMul;
-      e1.dmgCd = e2.dmgCd = this.time.now + 120;
+      this.setEnemyPairCooldown(e1, e2, now + 120);
       // Transfer part of the impact as knockback.
       var transfer = Math.min(approach, 900) * 0.45;
       this.addKnockback(e2, nx * transfer * 0.7, ny * transfer * 0.7);
