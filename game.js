@@ -1,7 +1,8 @@
 /*
- * Project Sweep v0.1 prototype
+ * Project Sweep v0.5 prototype
  * 충격파를 차징해 원거리로 쏘고, 폭발 지점에서 적을 원형으로 날려
  * 벽·적 충돌로 연쇄 피해를 내는 2D 탑다운 로그라이크 액션.
+ * 비주얼: 햇살 드는 옥상 정원 아레나 콘셉트의 절차적 픽셀 아트 (외부 에셋 없음)
  * 기획서: docs/GDD.md (github.com/woojik01/project-sweep)
  */
 'use strict';
@@ -26,6 +27,73 @@ var IS_MOBILE = HAS_TOUCH && IS_MOBILE_UA;   // 모바일/PC 구분: 터치 지�
 var TOUCH_UI = HAS_TOUCH;                    // 터치 가능 기기(태블릿 포함)는 터치 UI 사용
 var DPR = Math.min(2, window.devicePixelRatio || 1); // 렌더링 배율: 캔버스 버퍼 = CSS 픽셀 × DPR (HiDPI 선명도 핵심)
 var RES_TEXT = 1;                            // 텍스트 캔버스 해상도(폰트 크기를 버퍼 픽셀로 직접 렌더링)
+
+/* ---------- 정원 팔레트 & 픽셀 드로잉 헬퍼 ---------- */
+var PAL = {
+  sky: 0xaee3f5, skyLight: 0xd8f2fa,
+  grassLight: 0xa5d96a, grass: 0x8bc659, grassDark: 0x6faf44, grassDeep: 0x5a9636,
+  soil: 0xa9714b, soilLight: 0xc08a5e, soilDark: 0x7d5233,
+  cream: 0xfaf3dc, creamLight: 0xfffbee, creamDark: 0xefe3bd,
+  terra: 0xd97e54, terraDark: 0xb35f3e,
+  coral: 0xff6f61, coralDark: 0xd94f43,
+  leaf: 0x4f9d3f, leafDark: 0x3a7a2e,
+  sun: 0xffd166, pollen: 0xfff3b0,
+  ink: 0x4a3b2c, inkSoft: 0x6b563f
+};
+
+// 격자 셀 단위 픽셀 채우기 (cx, cy는 셀 좌표, s는 셀 크기)
+function pxFill(g, cx, cy, color, s) {
+  g.fillStyle(color, 1);
+  g.fillRect(cx * s, cy * s, s, s);
+}
+// 셀 단위로 원판/링을 픽셀로 깎는 헬퍼 (결정적: 외부 에셋·랜덤 없음)
+function pxDisc(g, cells, s, center, rings) {
+  var r = cells / 2;
+  for (var y = 0; y < cells; y++) {
+    for (var x = 0; x < cells; x++) {
+      var d = Math.hypot(x - center, y - center);
+      for (var i = 0; i < rings.length; i++) {
+        var ring = rings[i];
+        var from = ring[0], to = ring[1], color = ring[2];
+        if (d >= from && d < to) { pxFill(g, x, y, color, s); break; }
+      }
+    }
+  }
+}
+// 셀 좌표 기준 결정적 해시(타일이어도 시드 패턴이 일정)
+function pxHash(x, y, seed) {
+  var v = (x * 73856093 ^ y * 19349663 ^ (seed || 0) * 83492791) >>> 0;
+  return (v % 1000) / 1000;
+}
+// 정원 일지/씨앗 패킷 스타일 픽셀 패널: 잉크 테두리 + 크림 바탕 + 모서리 계단 컷
+function pixelPanel(g, x, y, w, h, fill, border, accent, us) {
+  var b = Math.max(2, Math.round(us)), s = Math.max(2, Math.round(us));
+  g.fillStyle(border, 1);
+  g.fillRect(x + s, y, w - 2 * s, h);
+  g.fillRect(x, y + s, w, h - 2 * s);
+  g.fillStyle(fill, 1);
+  g.fillRect(x + s + b, y + b, w - 2 * (s + b), h - 2 * b);
+  g.fillRect(x + b, y + s + b, w - 2 * b, h - 2 * (s + b));
+  if (accent !== null && accent !== undefined) {
+    var ah = Math.round(6 * us);
+    g.fillStyle(accent, 1);
+    g.fillRect(x + s + b, y + b, w - 2 * (s + b), ah);
+    g.fillStyle(fill, 1);
+    g.fillRect(x + s + b, y + b + ah, w - 2 * (s + b), Math.max(2, Math.round(2 * us)));
+  }
+}
+// 픽셀 버튼: 리프 그린/테라코타 바탕, 잉크 테두리, 모서리 계단 컷
+function pixelButton(g, x, y, w, h, fill, border, us) {
+  var b = Math.max(2, Math.round(us)), s = Math.max(2, Math.round(us));
+  g.fillStyle(border, 1);
+  g.fillRect(x + s, y, w - 2 * s, h);
+  g.fillRect(x, y + s, w, h - 2 * s);
+  g.fillStyle(fill, 1);
+  g.fillRect(x + s + b, y + b, w - 2 * (s + b), h - 2 * (s + b));
+  g.fillRect(x + b, y + s + b, w - 2 * b, h - 2 * (s + b));
+  g.fillStyle(0xffffff, 0.14);
+  g.fillRect(x + s + b, y + b, w - 2 * (s + b), Math.max(2, Math.round(2 * us)));
+}
 
 function uiScale(w, h) { return Phaser.Math.Clamp(Math.min(w, h) / 800, 0.72, 1.5); } // 화면 크기별 UI 배율 (CSS 픽셀 기준)
 function getBestWave() {
@@ -70,44 +138,106 @@ function toggleFullscreen(scene) {
   } catch (e) { /* iOS 사파리 등 전체화면 미지원 브라우저 */ }
 }
 
-/* ---------- 텍스처 생성 ---------- */
+/* ---------- 텍스처 생성 (절차적 픽셀 아트) ---------- */
 class BootScene extends Phaser.Scene {
   constructor() { super('boot'); }
   create() {
     var g = this.add.graphics();
-    // 작은 원(파티클/잔상)
-    g.fillStyle(0xffffff, 1); g.fillCircle(8, 8, 8);
+    // 작은 픽셀 점(파티클/잔상) — 꽃가루·꽃잎용
+    g.fillStyle(0xffffff, 1); g.fillRect(0, 0, 16, 16);
+    g.fillStyle(0xffffff, 0.5); g.fillRect(0, 0, 8, 8);
     g.generateTexture('dot', 16, 16); g.clear();
-    // 링(충격파 이펙트)
-    g.lineStyle(5, 0xffffff, 1); g.strokeCircle(64, 64, 58);
+    // 픽셀 충격파 링: 계단식 원형 링 (씨앗 폭발 파문)
+    pxDisc(g, 64, 2, 31.5, [[24, 25.4, PAL.creamLight], [25.4, 28.2, 0xffffff]]);
     g.generateTexture('ring', 128, 128); g.clear();
-    // 격자 타일(그리드 선 + 교차점 도트) — 타일스프라이트 1장으로 성능 확보
-    g.lineStyle(1, 0x1a2233, 1);
-    g.lineBetween(0.5, 0, 0.5, 160);
-    g.lineBetween(0, 0.5, 160, 0.5);
-    g.fillStyle(0x2c3852, 0.9);
-    g.fillCircle(0.5, 0.5, 2);
-    g.generateTexture('gridTex', 160, 160); g.clear();
-    // 플레이어: 외곽 글로우 + 밝은 코어
-    g.fillStyle(0x7ea6ff, 0.16); g.fillCircle(22, 22, 21);
-    g.fillStyle(0x141b2e, 1); g.fillCircle(22, 22, 16);
-    g.lineStyle(3, 0x9db8ff, 1); g.strokeCircle(22, 22, 16);
-    g.fillStyle(0x7ef0ff, 1); g.fillCircle(22, 22, 5);
-    g.generateTexture('playerTex', 44, 44); g.clear();
-    // 기본 적: 글로우 + 코어
-    g.fillStyle(0xd9455f, 0.2); g.fillCircle(18, 18, 17);
-    g.fillStyle(0xd9455f, 1); g.fillCircle(18, 18, 13);
-    g.lineStyle(2.5, 0xff93a6, 1); g.strokeCircle(18, 18, 13);
-    g.fillStyle(0xffd9df, 1); g.fillCircle(18, 18, 4);
+    // 잔디 타일: 잔디 섬세한 톤 변화 + 풀잎 + 작은 꽃·자갈 (타일스프라이트 1장으로 성능 확보)
+    var cell = 2, n = 80;
+    for (var y = 0; y < n; y++) {
+      for (var x = 0; x < n; x++) {
+        var hsh = pxHash(x, y, 1);
+        var base = hsh < 0.55 ? PAL.grass : (hsh < 0.8 ? PAL.grassLight : PAL.grassDark);
+        pxFill(g, x, y, base, cell);
+      }
+    }
+    for (var b = 0; b < 46; b++) {
+      var bx = Math.floor(pxHash(b, 3, 2) * (n - 1)), by = Math.floor(pxHash(b, 7, 3) * (n - 3));
+      pxFill(g, bx, by, PAL.grassDeep, cell); pxFill(g, bx, by + 1, PAL.grassDark, cell);
+    }
+    for (var f = 0; f < 5; f++) {
+      var fx = 3 + Math.floor(pxHash(f, 11, 4) * (n - 6)), fy = 3 + Math.floor(pxHash(f, 13, 5) * (n - 6));
+      var petal = f % 2 === 0 ? PAL.creamLight : PAL.coral;
+      pxFill(g, fx, fy - 1, petal, cell); pxFill(g, fx, fy + 1, petal, cell);
+      pxFill(g, fx - 1, fy, petal, cell); pxFill(g, fx + 1, fy, petal, cell);
+      pxFill(g, fx, fy, f % 2 === 0 ? PAL.sun : PAL.sun, cell);
+    }
+    for (var p = 0; p < 4; p++) {
+      var pxp = 2 + Math.floor(pxHash(p, 17, 6) * (n - 4)), pyp = 2 + Math.floor(pxHash(p, 19, 7) * (n - 4));
+      pxFill(g, pxp, pyp, PAL.soilLight, cell); pxFill(g, pxp + 1, pyp, PAL.soil, cell);
+    }
+    g.generateTexture('grassTex', n * cell, n * cell); g.clear();
+    // 흙길 타일: 밟아 다진 흙 결
+    var sn = 32;
+    for (var sy = 0; sy < sn; sy++) {
+      for (var sx = 0; sx < sn; sx++) {
+        var sh = pxHash(sx, sy, 8);
+        pxFill(g, sx, sy, sh < 0.6 ? PAL.soil : (sh < 0.85 ? PAL.soilLight : PAL.soilDark), cell);
+      }
+    }
+    for (var sp = 0; sp < 6; sp++) {
+      var spx = Math.floor(pxHash(sp, 23, 9) * (sn - 2)), spy = Math.floor(pxHash(sp, 29, 10) * (sn - 2));
+      pxFill(g, spx, spy, PAL.soilDark, cell);
+    }
+    g.generateTexture('soilTex', sn * cell, sn * cell); g.clear();
+    // 외곽 울타리 덤불(헤지) 타일: 진한 잎색 덤불 결 + 가끔 열매 점
+    var hn = 32;
+    for (var hy = 0; hy < hn; hy++) {
+      for (var hx = 0; hx < hn; hx++) {
+        var hh = pxHash(hx, hy, 12);
+        pxFill(g, hx, hy, hh < 0.5 ? PAL.leafDark : (hh < 0.8 ? PAL.grassDeep : PAL.leaf), cell);
+      }
+    }
+    for (var hb = 0; hb < 5; hb++) {
+      var hbx = Math.floor(pxHash(hb, 31, 13) * (hn - 1)), hby = Math.floor(pxHash(hb, 37, 14) * (hn - 1));
+      pxFill(g, hbx, hby, PAL.coral, cell);
+    }
+    g.generateTexture('hedgeTex', hn * cell, hn * cell); g.clear();
+    // 플레이어: 짚모자 쓴 정원사 (탑다운) — 크림 모자챙 + 썬 옐로우 관 + 코랄 띠
+    pxDisc(g, 16, 3, 7.5, [
+      [6.6, 7.5, PAL.ink],
+      [5.4, 6.6, PAL.cream],
+      [3.8, 5.4, PAL.sun],
+      [2.6, 3.8, PAL.terra],
+      [0, 2.6, PAL.creamLight]
+    ]);
+    g.generateTexture('playerTex', 48, 48); g.clear();
+    // 기본 적: 가시 돋은 잡초 괴물 — 코랄 둥근 몸 + 잎 가시 + 눈
+    pxDisc(g, 12, 3, 5.5, [
+      [4.9, 5.6, PAL.ink],
+      [0, 4.9, PAL.coral]
+    ]);
+    // 잎 가시(실루엣 구분용) + 얼룩 + 눈
+    pxFill(g, 5, 0, PAL.leafDark, 3); pxFill(g, 2, 1, PAL.leafDark, 3); pxFill(g, 8, 1, PAL.leafDark, 3);
+    pxFill(g, 3, 4, PAL.coralDark, 3); pxFill(g, 7, 7, PAL.coralDark, 3);
+    pxFill(g, 4, 5, PAL.ink, 3); pxFill(g, 7, 5, PAL.ink, 3);
+    pxFill(g, 4, 6, 0xffffff, 3); pxFill(g, 7, 6, 0xffffff, 3);
     g.generateTexture('enemyTex', 36, 36); g.clear();
-    // 경량 적 (빠르고 잘 밀림)
-    g.fillStyle(0xffa63d, 0.2); g.fillTriangle(14, 1, 27, 24, 1, 24);
-    g.fillStyle(0xffa63d, 1); g.fillTriangle(14, 4, 24, 22, 4, 22);
-    g.lineStyle(2, 0xffcf8a, 1); g.strokeTriangle(14, 4, 24, 22, 4, 22);
-    g.generateTexture('lightTex', 28, 26); g.clear();
-    // 충격파 탄: 글로우 탄체
-    g.fillStyle(0x7ef0ff, 0.35); g.fillCircle(10, 10, 9);
-    g.fillStyle(0xd6ffff, 1); g.fillCircle(10, 10, 5);
+    // 경량 적: 날개 달린 노란 벌레 — 노란 몸 + 테라코타 줄무늬 + 흰 날개 (빠르고 잘 밀림)
+    pxDisc(g, 14, 2, 6.5, [
+      [4.6, 5.6, PAL.ink],
+      [0, 4.6, PAL.sun]
+    ]);
+    pxFill(g, 4, 2, PAL.terra, 2); pxFill(g, 9, 2, PAL.terra, 2);
+    pxFill(g, 5, 8, PAL.terra, 2); pxFill(g, 8, 8, PAL.terra, 2);
+    pxFill(g, 1, 1, 0xffffff, 2); pxFill(g, 2, 1, 0xffffff, 2); pxFill(g, 1, 2, 0xffffff, 2);
+    pxFill(g, 11, 1, 0xffffff, 2); pxFill(g, 12, 1, 0xffffff, 2); pxFill(g, 12, 2, 0xffffff, 2);
+    pxFill(g, 6, 5, PAL.ink, 2); pxFill(g, 7, 5, PAL.ink, 2);
+    g.generateTexture('lightTex', 28, 28); g.clear();
+    // 충격파 탄: 씨앗 — 크림 속살 + 썬 코어 + 잉크 껍질
+    pxDisc(g, 10, 2, 4.5, [
+      [3.9, 4.8, PAL.ink],
+      [2.1, 3.9, PAL.creamLight],
+      [0, 2.1, PAL.sun]
+    ]);
     g.generateTexture('projTex', 20, 20); g.clear();
     this.scene.start('title');
   }
@@ -129,46 +259,76 @@ class TitleScene extends Phaser.Scene {
     this.ui = [];
     var w = this.scale.width, h = this.scale.height, cx = w / 2; // 버퍼(디바이스) 픽셀 기준 레이아웃
     var us = this.us = uiScale(w / DPR, h / DPR) * DPR;
-    var bg = this.add.rectangle(cx, h / 2, w, h, 0x101114).setDepth(-2);
-    var top = Math.max(64 * DPR, h * 0.17);
+    // 하늘 배경 + 픽셀 해와 구름 + 아래쪽 잔디 단
+    var bg = this.add.rectangle(cx, h / 2, w, h, PAL.sky).setDepth(-2);
     this.ui.push(bg);
+    var skyG = this.add.graphics().setDepth(-1);
+    skyG.fillStyle(PAL.skyLight, 1); skyG.fillRect(0, 0, w, Math.round(h * 0.34));
+    // 픽셀 해
+    var sunR = Math.round(30 * us), sunX = w - Math.round(70 * us), sunY = Math.round(70 * us);
+    for (var sy = -sunR; sy <= sunR; sy += Math.max(2, DPR)) {
+      var sx = Math.floor(Math.sqrt(Math.max(0, sunR * sunR - sy * sy)));
+      skyG.fillStyle(PAL.sun, 1); skyG.fillRect(sunX - sx, sunY + sy, sx * 2, Math.max(2, DPR));
+    }
+    // 픽셀 구름 2개
+    var cloud = (cxC, cyC, s) => {
+      var u = Math.max(2, Math.round(s));
+      skyG.fillStyle(PAL.creamLight, 1);
+      skyG.fillRect(cxC - 6 * u, cyC - u, 12 * u, 2 * u);
+      skyG.fillRect(cxC - 4 * u, cyC - 2 * u, 7 * u, u * 3);
+      skyG.fillRect(cxC + 1 * u, cyC - 3 * u, 4 * u, u * 4);
+    };
+    cloud(Math.round(w * 0.22), Math.round(h * 0.14), 3 * us);
+    cloud(Math.round(w * 0.55), Math.round(h * 0.26), 2 * us);
+    // 잔디 단 + 꽃 점
+    var grassH = Math.round(Math.max(46 * us, h * 0.09));
+    skyG.fillStyle(PAL.grass, 1); skyG.fillRect(0, h - grassH, w, grassH);
+    skyG.fillStyle(PAL.grassDark, 1); skyG.fillRect(0, h - grassH, w, Math.max(2, DPR));
+    for (var fY = 0; fY < 14; fY++) {
+      var fpx = Math.round((fY + 0.5) * w / 14), fpal = fY % 3;
+      skyG.fillStyle(fpal === 0 ? PAL.coral : (fpal === 1 ? PAL.sun : PAL.creamLight), 1);
+      skyG.fillRect(fpx, h - grassH + Math.round(grassH * 0.4), Math.max(3, DPR * 2), Math.max(3, DPR * 2));
+    }
+    var top = Math.max(64 * DPR, h * 0.15);
+    this.ui.push(skyG);
 
     var eyebrow = this.add.text(cx, top - 42 * us, '2D KNOCKBACK ACTION', {
-      fontSize: Math.round(12 * us) + 'px', color: '#858990', letterSpacing: 3, resolution: RES_TEXT
+      fontSize: Math.round(12 * us) + 'px', color: '#7d5233', letterSpacing: 3, resolution: RES_TEXT
     }).setOrigin(0.5).setDepth(2);
     var logo = this.add.text(cx, top + 8 * us, 'PROJECT SWEEP', {
-      fontSize: Math.round(52 * us) + 'px', color: '#f2f3f4', fontStyle: 'bold',
-      letterSpacing: 1, resolution: RES_TEXT
+      fontSize: Math.round(52 * us) + 'px', color: '#4a3b2c', fontStyle: 'bold',
+      letterSpacing: 1, resolution: RES_TEXT, stroke: '#faf3dc', strokeThickness: Math.round(6 * us)
     }).setOrigin(0.5).setDepth(2);
     var subtitle = this.add.text(cx, top + 62 * us, '충격파로 적을 밀어내고, 연쇄 충돌을 일으켜라', {
-      fontSize: Math.round(16 * us) + 'px', color: '#a5a8ae', resolution: RES_TEXT
+      fontSize: Math.round(16 * us) + 'px', color: '#5c4a38', resolution: RES_TEXT, stroke: '#faf3dc', strokeThickness: Math.round(3 * us)
     }).setOrigin(0.5).setDepth(2);
     this.ui.push(eyebrow, logo, subtitle);
 
     var best = getBestWave();
     if (best > 0) {
       this.ui.push(this.add.text(cx, top + 104 * us, 'BEST  /  ' + best + ' WAVE', {
-        fontSize: Math.round(13 * us) + 'px', color: '#c9cbd0', letterSpacing: 1, resolution: RES_TEXT
+        fontSize: Math.round(13 * us) + 'px', color: '#4a3b2c', letterSpacing: 1, resolution: RES_TEXT
       }).setOrigin(0.5).setDepth(2));
     }
-    this.makeButton(cx, top + 184 * us, '일반 모드     ·     HP 3', () => this.scene.start('main', { hardcore: false }));
-    this.makeButton(cx, top + 254 * us, '하드코어     ·     HP 1', () => this.scene.start('main', { hardcore: true }));
+    this.makeButton(cx, top + 184 * us, '일반 모드     ·     HP 3', () => this.scene.start('main', { hardcore: false }), false);
+    this.makeButton(cx, top + 254 * us, '하드코어     ·     HP 1', () => this.scene.start('main', { hardcore: true }), true);
 
     var hint = TOUCH_UI
       ? '왼쪽 드래그: 이동     /     오른쪽 드래그: 조준\n손을 떼면 충격파 발사'
       : 'WASD: 이동     /     마우스: 조준\n클릭 홀드: 차징     ·     놓기: 발사     ·     F: 전체화면';
     this.ui.push(this.add.text(cx, top + 330 * us, hint, {
-      fontSize: Math.round(13 * us) + 'px', color: '#858990', align: 'center',
-      lineSpacing: 7, wordWrap: { width: w - 48 * DPR }, resolution: RES_TEXT
+      fontSize: Math.round(13 * us) + 'px', color: '#5c4a38', align: 'center',
+      lineSpacing: 7, wordWrap: { width: w - 48 * DPR }, resolution: RES_TEXT,
+      stroke: '#faf3dc', strokeThickness: Math.round(3 * us)
     }).setOrigin(0.5).setDepth(2));
-    this.ui.push(this.add.text(w - 16 * DPR, h - 12 * DPR, 'v0.3', {
-      fontSize: Math.round(11 * DPR) + 'px', color: '#666a71', resolution: RES_TEXT
+    this.ui.push(this.add.text(w - 16 * DPR, h - 12 * DPR, 'v0.5', {
+      fontSize: Math.round(11 * DPR) + 'px', color: '#4a3b2c', resolution: RES_TEXT
     }).setOrigin(1, 1).setDepth(2));
 
-    var gearBg = this.add.rectangle(w - 38 * DPR, 38 * DPR, 40 * DPR, 40 * DPR, 0x202226)
-      .setStrokeStyle(DPR, 0x44474d, 1).setDepth(310).setInteractive({ useHandCursor: true });
+    var gearBg = this.add.rectangle(w - 38 * DPR, 38 * DPR, 40 * DPR, 40 * DPR, PAL.cream)
+      .setStrokeStyle(DPR, PAL.ink, 1).setDepth(310).setInteractive({ useHandCursor: true });
     var gear = this.add.text(w - 38 * DPR, 38 * DPR, '≡', {
-      fontSize: Math.round(23 * DPR) + 'px', color: '#e5e6e8', resolution: RES_TEXT
+      fontSize: Math.round(23 * DPR) + 'px', color: '#4a3b2c', resolution: RES_TEXT
     }).setOrigin(0.5).setDepth(311);
     gearBg.on('pointerdown', () => { this.settingsOpen = !this.settingsOpen; this.layout(); });
     this.ui.push(gearBg, gear);
@@ -178,15 +338,12 @@ class TitleScene extends Phaser.Scene {
     var w = this.scale.width, h = this.scale.height, cx = w / 2, cy = h / 2; // 버퍼(디바이스) 픽셀 기준
     var us = this.us;
     var pw = Math.min(420 * us, w - 32 * DPR), ph = Math.min(440 * us, h - 48 * DPR);
-    var bg = this.add.rectangle(cx, cy, w, h, 0x000000, 0.72).setDepth(300).setInteractive();
+    var bg = this.add.rectangle(cx, cy, w, h, 0x2c3a22, 0.55).setDepth(300).setInteractive();
     var pg = this.add.graphics().setDepth(301);
-    pg.fillStyle(0x17191d, 1);
-    pg.fillRect(cx - pw / 2, cy - ph / 2, pw, ph);
-    pg.lineStyle(DPR, 0x45484e, 1);
-    pg.strokeRect(cx - pw / 2, cy - ph / 2, pw, ph);
+    pixelPanel(pg, cx - pw / 2, cy - ph / 2, pw, ph, PAL.cream, PAL.ink, PAL.leaf, us);
     this.ui.push(bg, pg);
     this.ui.push(this.add.text(cx, cy - ph / 2 + 34 * us, '설정', {
-      fontSize: Math.round(23 * us) + 'px', color: '#f0f1f2', fontStyle: 'bold', resolution: RES_TEXT
+      fontSize: Math.round(23 * us) + 'px', color: '#4a3b2c', fontStyle: 'bold', resolution: RES_TEXT
     }).setOrigin(0.5).setDepth(302));
     var self = this;
     var y = cy - ph / 2 + 82 * us;
@@ -194,15 +351,12 @@ class TitleScene extends Phaser.Scene {
     var mkRow = (label, value, cb) => {
       var r = self.add.graphics().setDepth(302);
       var rx = cx - pw / 2 + 20 * us, rw = pw - 40 * us;
-      r.fillStyle(0x202226, 1);
-      r.fillRect(rx, y - rowH / 2, rw, rowH);
-      r.lineStyle(DPR, 0x36393f, 1);
-      r.strokeRect(rx, y - rowH / 2, rw, rowH);
+      pixelButton(r, rx, y - rowH / 2, rw, rowH, PAL.creamLight, PAL.inkSoft, us * 0.8);
       var tx = self.add.text(rx + 13 * us, y, label, {
-        fontSize: Math.round(15 * us) + 'px', color: '#e0e1e3', resolution: RES_TEXT
+        fontSize: Math.round(15 * us) + 'px', color: '#4a3b2c', resolution: RES_TEXT
       }).setOrigin(0, 0.5).setDepth(303);
       var vx = self.add.text(rx + rw - 13 * us, y, value, {
-        fontSize: Math.round(14 * us) + 'px', color: '#b8bbc0', resolution: RES_TEXT
+        fontSize: Math.round(14 * us) + 'px', color: '#3a7a2e', resolution: RES_TEXT
       }).setOrigin(1, 0.5).setDepth(303);
       var hit = self.add.rectangle(cx, y, rw, rowH).setInteractive({ useHandCursor: true }).setAlpha(0.001).setDepth(304);
       hit.on('pointerdown', () => { cb(); self.layout(); });
@@ -218,23 +372,22 @@ class TitleScene extends Phaser.Scene {
     mkRow('설정 닫기', '닫기', () => { self.settingsOpen = false; });
     var dev = IS_MOBILE ? '모바일 · 터치 조작' : (TOUCH_UI ? '터치 지원 기기' : 'PC · 키보드 / 마우스');
     this.ui.push(this.add.text(cx, cy + ph / 2 - 20 * us, dev, {
-      fontSize: Math.round(11 * us) + 'px', color: '#858990', resolution: RES_TEXT
+      fontSize: Math.round(11 * us) + 'px', color: '#7d5233', resolution: RES_TEXT
     }).setOrigin(0.5).setDepth(302));
   }
-  makeButton(x, y, label, cb) {
+  makeButton(x, y, label, cb, danger) {
     var us = this.us;
     var bw = Math.min(340 * us, this.scale.width - 48 * DPR), bh = 54 * us;
     var g = this.add.graphics().setDepth(2);
     var draw = (hot) => {
       g.clear();
-      g.fillStyle(hot ? 0x34373d : 0x24272c, 1);
-      g.fillRect(x - bw / 2, y - bh / 2, bw, bh);
-      g.lineStyle(DPR, hot ? 0xd5d7da : 0x555960, 1);
-      g.strokeRect(x - bw / 2, y - bh / 2, bw, bh);
+      pixelButton(g, x - bw / 2, y - bh / 2, bw, bh,
+        danger ? (hot ? PAL.coral : PAL.terraDark) : (hot ? PAL.leaf : PAL.leafDark),
+        PAL.ink, us);
     };
     draw(false);
     var tx = this.add.text(x, y, label, {
-      fontSize: Math.round(17 * us) + 'px', color: '#f0f1f2', resolution: RES_TEXT
+      fontSize: Math.round(17 * us) + 'px', color: '#faf3dc', fontStyle: 'bold', resolution: RES_TEXT
     }).setOrigin(0.5).setDepth(3);
     var hit = this.add.rectangle(x, y, bw, bh).setInteractive({ useHandCursor: true }).setAlpha(0.001).setDepth(4);
     hit.on('pointerover', () => draw(true));
@@ -268,32 +421,77 @@ class MainScene extends Phaser.Scene {
     // 월드 카메라(메인): zoom = DPR → 시야 배율은 기존과 동일, 버퍼 해상도로 선명하게 렌더링
     var cam = this.cameras.main;
     cam.setBounds(0, 0, WORLD_W, WORLD_H);
-    cam.setBackgroundColor('#0b0d12');
+    cam.setBackgroundColor('#8bc659');
     cam.setZoom(DPR);
     // UI 카메라: 확대 없음. 카메라 목록에서 마지막이라 월드 위에 렌더링됨.
     this.uiCam = this.cameras.add();
     this.us = uiScale(this.scale.width / DPR, this.scale.height / DPR) * DPR; // UI 좌표는 버퍼(디바이스) 픽셀
     this.stickR = 60 * this.us; // 조이스틱 반경(UI 배율 반영)
 
-    // 배경: 그라데이션 + 격자 + 교차점, 외곽 네온 벽
-    var bgG = this.markWorld(this.add.graphics()).setDepth(-2);
-    bgG.fillGradientStyle(0x121828, 0x121828, 0x06080f, 0x06080f, 1);
-    bgG.fillRect(0, 0, WORLD_W, WORLD_H);
-    var grid = this.markWorld(this.add.tileSprite(0, 0, WORLD_W, WORLD_H, 'gridTex').setOrigin(0)).setDepth(-1);
+    // 배경: 잔디 바닥 + 흙길 + 화단·화분 소품, 외곽 덤불 울타리(헤지)
+    this.markWorld(this.add.tileSprite(0, 0, WORLD_W, WORLD_H, 'grassTex').setOrigin(0)).setDepth(-2);
+    // 흙길: 가로/세로 십자형 산책로 (장식, 게임플레이 영향 없음)
+    var pathW = 96;
+    this.markWorld(this.add.tileSprite(0, WORLD_H / 2 - pathW / 2, WORLD_W, pathW, 'soilTex').setOrigin(0)).setDepth(-1);
+    this.markWorld(this.add.tileSprite(WORLD_W / 2 - pathW / 2, 0, pathW, WORLD_H, 'soilTex').setOrigin(0)).setDepth(-1);
+    // 화단 소품: 흙 위 꽃 활짝 (결정적 배치)
+    var patchAnchors = [
+      [500, 300], [1100, 260], [1900, 420], [2500, 300], [400, 1000],
+      [1050, 1750], [1800, 1600], [2550, 1700], [2200, 1050], [700, 1450]
+    ];
+    for (var pi = 0; pi < patchAnchors.length; pi++) {
+      var pa = patchAnchors[pi];
+      var pg = this.markWorld(this.add.graphics()).setDepth(-1);
+      pg.fillStyle(PAL.ink, 1);
+      pg.fillRect(pa[0] - 62, pa[1] - 40, 124, 80);
+      pg.fillStyle(PAL.soil, 1);
+      pg.fillRect(pa[0] - 58, pa[1] - 36, 116, 72);
+      pg.fillStyle(PAL.soilDark, 1);
+      for (var pd = 0; pd < 14; pd++) {
+        pg.fillRect(pa[0] - 52 + (pd * 37) % 104, pa[1] - 30 + (pd * 23) % 60, 8, 8);
+      }
+      var flowers = [PAL.coral, PAL.sun, PAL.creamLight, PAL.coral, PAL.sun, PAL.leaf];
+      for (var pf = 0; pf < 6; pf++) {
+        pg.fillStyle(flowers[pf], 1);
+        pg.fillRect(pa[0] - 42 + (pf * 61) % 84, pa[1] - 26 + (pf * 43) % 52, 16, 16);
+      }
+    }
+    // 화분 소품: 테라코타 화분 + 잎 (장식, 충돌 없음)
+    var potAnchors = [300, 700, 1500, 2100, 2700, 900, 1300, 2300];
+    for (var qi = 0; qi < potAnchors.length; qi++) {
+      var qa = potAnchors[qi];
+      var qy = qi < 5 ? 560 + (qi % 2) * 900 : 120 + (qi % 3) * 820;
+      var qx = qa;
+      var qg = this.markWorld(this.add.graphics()).setDepth(-1);
+      qg.fillStyle(PAL.ink, 1);
+      qg.fillCircle(qx, qy, 30);
+      qg.fillStyle(PAL.terra, 1);
+      qg.fillCircle(qx, qy, 26);
+      qg.fillStyle(PAL.soilDark, 1);
+      qg.fillCircle(qx, qy, 18);
+      qg.fillStyle(PAL.leafDark, 1);
+      qg.fillRect(qx - 12, qy - 10, 10, 20);
+      qg.fillRect(qx + 2, qy - 12, 10, 22);
+      qg.fillStyle(PAL.leaf, 1);
+      qg.fillRect(qx - 9, qy - 6, 6, 12);
+      qg.fillRect(qx + 4, qy - 8, 6, 14);
+      qg.fillStyle(PAL.sun, 1);
+      qg.fillRect(qx - 4, qy - 4, 8, 8);
+    }
+    // 외곽 울타리 덤불
+    this.markWorld(this.add.tileSprite(0, 0, WORLD_W, WALL, 'hedgeTex').setOrigin(0)).setDepth(0);
+    this.markWorld(this.add.tileSprite(0, WORLD_H - WALL, WORLD_W, WALL, 'hedgeTex').setOrigin(0)).setDepth(0);
+    this.markWorld(this.add.tileSprite(0, 0, WALL, WORLD_H, 'hedgeTex').setOrigin(0)).setDepth(0);
+    this.markWorld(this.add.tileSprite(WORLD_W - WALL, 0, WALL, WORLD_H, 'hedgeTex').setOrigin(0)).setDepth(0);
     var wg = this.markWorld(this.add.graphics()).setDepth(0);
-    wg.fillStyle(0x1a2334, 1);
-    wg.fillRect(0, 0, WORLD_W, WALL);
-    wg.fillRect(0, WORLD_H - WALL, WORLD_W, WALL);
-    wg.fillRect(0, 0, WALL, WORLD_H);
-    wg.fillRect(WORLD_W - WALL, 0, WALL, WORLD_H);
-    wg.lineStyle(3, 0x3d5a80, 1);
+    wg.lineStyle(3, PAL.ink, 1);
     wg.strokeRect(1.5, 1.5, WORLD_W - 3, WORLD_H - 3);
-    wg.lineStyle(1, 0x7ef0ff, 0.22);
+    wg.lineStyle(2, PAL.cream, 0.5);
     wg.strokeRect(WALL + 1, WALL + 1, WORLD_W - WALL * 2 - 2, WORLD_H - WALL * 2 - 2);
 
     // 플레이어
     this.player = this.markWorld(this.physics.add.sprite(600, 500, 'playerTex'));
-    this.player.body.setCircle(16, 6, 6);
+    this.player.body.setCircle(16, 8, 8);
     this.player.setCollideWorldBounds(true);
     this.player.setDepth(10);
     cam.startFollow(this.player, true, 0.12, 0.12);
@@ -337,12 +535,12 @@ class MainScene extends Phaser.Scene {
     // 가상 조이스틱 시각화 (터치 기기)
     var mkStick = (color) => {
       var sc = this.us;
-      var base = this.markUi(this.add.circle(0, 0, 56, 0x1c2233, 0.4)).setStrokeStyle(2 * DPR, color, 0.6).setScale(sc).setScrollFactor(0).setDepth(95).setVisible(false);
-      var thumb = this.markUi(this.add.circle(0, 0, 24, color, 0.5)).setScale(sc).setScrollFactor(0).setDepth(96).setVisible(false);
+      var base = this.markUi(this.add.circle(0, 0, 56, PAL.ink, 0.28)).setStrokeStyle(2 * DPR, color, 0.85).setScale(sc).setScrollFactor(0).setDepth(95).setVisible(false);
+      var thumb = this.markUi(this.add.circle(0, 0, 24, color, 0.75)).setScale(sc).setScrollFactor(0).setDepth(96).setVisible(false);
       return { base: base, thumb: thumb };
     };
-    this.stickMove = mkStick(0xb9bdc4);
-    this.stickAim = mkStick(0xf0f1f2);
+    this.stickMove = mkStick(PAL.cream);
+    this.stickAim = mkStick(PAL.sun);
     // 화면 크기 변경 대응 + 전체화면 단축키
     this.scale.on('resize', this.onResize, this);
     this.fullscreenKeyHandler = () => {
@@ -376,11 +574,11 @@ class MainScene extends Phaser.Scene {
       speed: { min: 60, max: 340 }, lifespan: { min: 180, max: 420 },
       scale: { start: 0.7, end: 0 }, blendMode: 'ADD', tint: tint, emitting: false
     })).setDepth(20);
-    this.fx = { blue: mkFx(0x7ef0ff), red: mkFx(0xff93a6) };
-    // 잔상 전용 이미터(프레임마다 오브젝트를 만들지 않고 재사용)
+    this.fx = { blue: mkFx(0xffe9a0), red: mkFx(0xff9a8a) };
+    // 잔상 전용 이미터(프레임마다 오브젝트를 만들지 않고 재사용) — 꽃가루 잔상
     this.trailFx = this.markWorld(this.add.particles(0, 0, 'dot', {
       lifespan: 250, speed: 0, scale: { start: 0.5, end: 0.1 }, alpha: { start: 0.35, end: 0 },
-      blendMode: 'ADD', tint: 0x7ef0ff, emitting: false
+      blendMode: 'ADD', tint: 0xfff3b0, emitting: false
     })).setDepth(7);
 
     // 진행 상태
@@ -394,24 +592,32 @@ class MainScene extends Phaser.Scene {
     this.waveStarted = false;
     this.selectUi = [];
 
-    // Minimal HUD: monochrome panels, compact labels and clear hierarchy.
+    // HUD: 정원 일지 스타일 크림 픽셀 패널
     var hud = this.us;
-    this.hudPanel = this.markUi(this.add.rectangle(14 * hud, 14 * hud, 204 * hud, 86 * hud, 0x17191d, 0.94)
-      .setOrigin(0).setScrollFactor(0).setDepth(99)).setStrokeStyle(DPR, 0x45484e, 1);
+    this.hudPanelG = this.markUi(this.add.graphics().setScrollFactor(0).setDepth(99));
+    this.drawHudPanel();
     this.hudHP = this.markUi(this.add.text(27 * hud, 23 * hud, '', {
-      fontSize: Math.round(20 * hud) + 'px', color: '#f0f1f2', fontStyle: 'bold', resolution: RES_TEXT
+      fontSize: Math.round(20 * hud) + 'px', color: '#d94f43', fontStyle: 'bold', resolution: RES_TEXT
     })).setScrollFactor(0).setDepth(100);
     this.hudWave = this.markUi(this.add.text(27 * hud, 53 * hud, '', {
-      fontSize: Math.round(14 * hud) + 'px', color: '#c5c7cb', resolution: RES_TEXT
+      fontSize: Math.round(14 * hud) + 'px', color: '#4a3b2c', fontStyle: 'bold', resolution: RES_TEXT
     })).setScrollFactor(0).setDepth(100);
     this.hudEnemies = this.markUi(this.add.text(27 * hud, 76 * hud, '', {
-      fontSize: Math.round(12 * hud) + 'px', color: '#858990', resolution: RES_TEXT
+      fontSize: Math.round(12 * hud) + 'px', color: '#7d5233', resolution: RES_TEXT
     })).setScrollFactor(0).setDepth(100);
     this.comboText = this.markUi(this.add.text(this.scale.width / 2, Math.round(58 * hud), '', {
-      fontSize: Math.round(28 * hud) + 'px', color: '#f0f1f2', fontStyle: 'bold', resolution: RES_TEXT
+      fontSize: Math.round(28 * hud) + 'px', color: '#ff6f61', fontStyle: 'bold', resolution: RES_TEXT,
+      stroke: '#4a3b2c', strokeThickness: Math.round(4 * hud)
     })).setOrigin(0.5).setScrollFactor(0).setDepth(100);
 
     this.startWave();
+  }
+
+  drawHudPanel() {
+    if (!this.hudPanelG) return;
+    var hud = this.us;
+    this.hudPanelG.clear();
+    pixelPanel(this.hudPanelG, 14 * hud, 14 * hud, 204 * hud, 86 * hud, PAL.cream, PAL.ink, null, hud * 0.8);
   }
 
   /* ---------- 입력 (멀티터치: 이동 + 차징/발사 조이스틱 동시) ---------- */
@@ -531,14 +737,14 @@ class MainScene extends Phaser.Scene {
     p.bouncesLeft = this.stats.bounces;
     p.dead = false;
     this.markWorld(p);
-    this.ringFx(px, py, 30 + 40 * charge, 0x7ef0ff, 0.7);
+    this.ringFx(px, py, 30 + 40 * charge, 0xfff3b0, 0.7);
     this.doShake(60, 0.001 + 0.002 * charge);
   }
 
   explode(x, y, charge) {
     var radius = (90 + 150 * charge) * this.stats.blastMul;
     var force = (340 + 720 * charge) * this.stats.forceMul;
-    this.ringFx(x, y, radius, 0x7ef0ff, 1);
+    this.ringFx(x, y, radius, 0xfff3b0, 1);
     this.burstFx(x, y, 0.5 + charge, 'blue');
     this.doShake(90, 0.002 + 0.005 * charge);
     var self = this;
@@ -592,7 +798,7 @@ class MainScene extends Phaser.Scene {
   }
   impactFx(x, y, speed) {
     var s = Math.min(1, speed / 900);
-    this.ringFx(x, y, 40 + 90 * s, 0xffb0c0, 0.8);
+    this.ringFx(x, y, 40 + 90 * s, 0xff9a8a, 0.8);
     this.burstFx(x, y, 0.3 + 0.4 * s, 'red');
     this.doShake(70, 0.003 + 0.005 * s);
     if (s > 0.5) this.hitstop(40);
@@ -711,8 +917,8 @@ class MainScene extends Phaser.Scene {
     this.iframes = this.time.now + 1200;
     this.hp--;
     this.doShake(120, 0.008);
-    this.cameras.main.flash(120, 255, 60, 80);
-    this.uiCam.flash(120, 255, 60, 80);
+    this.cameras.main.flash(120, 255, 111, 97);
+    this.uiCam.flash(120, 255, 111, 97);
     this.vibe(60);
     var dx = e.x - player.x, dy = e.y - player.y;
     var d = Math.hypot(dx, dy) || 1;
@@ -724,7 +930,7 @@ class MainScene extends Phaser.Scene {
   spawnEnemy(x, y, light) {
     var e = this.enemies.create(x, y, light ? 'lightTex' : 'enemyTex');
     if (light) {
-      e.body.setCircle(9, 5, 6);
+      e.body.setCircle(9, 5, 5);
       e.hp = 2 + this.wave * 0.5;
       e.speed = Math.min(200, 140 + this.wave * 3);
       e.knockMul = 1.35;
@@ -792,7 +998,7 @@ class MainScene extends Phaser.Scene {
     var picks = Phaser.Utils.Array.Shuffle(this.upgradePool()).slice(0, 3);
     var w = this.scale.width, h = this.scale.height, cx = w / 2, cy = h / 2; // 버퍼(디바이스) 픽셀 기준
     var ui = this.us;
-    var bg = this.markUi(this.add.rectangle(cx, cy, w, h, 0x090a0c, 0.82)
+    var bg = this.markUi(this.add.rectangle(cx, cy, w, h, 0x2c3a22, 0.55)
       .setScrollFactor(0).setDepth(200)).setInteractive();
     this.selectUi.push(bg);
     var self = this;
@@ -804,7 +1010,8 @@ class MainScene extends Phaser.Scene {
     var y0 = cy - totalH / 2;
     var headY = Math.max(38 * DPR, y0 - 38 * ui);
     var head = this.markUi(this.add.text(cx, headY, '강화 선택', {
-      fontSize: Math.round(28 * ui) + 'px', color: '#f0f1f2', fontStyle: 'bold', resolution: RES_TEXT
+      fontSize: Math.round(28 * ui) + 'px', color: '#faf3dc', fontStyle: 'bold', resolution: RES_TEXT,
+      stroke: '#4a3b2c', strokeThickness: Math.round(4 * ui)
     })).setOrigin(0.5).setScrollFactor(0).setDepth(201);
     this.selectUi.push(head);
     picks.forEach(function (u, i) {
@@ -813,20 +1020,18 @@ class MainScene extends Phaser.Scene {
       var g = self.markUi(self.add.graphics()).setScrollFactor(0).setDepth(201);
       var drawCard = (hot) => {
         g.clear();
-        g.fillStyle(hot ? 0x303339 : 0x202226, 1);
-        g.fillRect(x - cw / 2, y - ch / 2, cw, ch);
-        g.lineStyle(DPR, hot ? 0xd5d7da : 0x4a4d53, 1);
-        g.strokeRect(x - cw / 2, y - ch / 2, cw, ch);
+        pixelPanel(g, x - cw / 2, y - ch / 2, cw, ch,
+          hot ? 0xffedbe : PAL.cream, hot ? PAL.terra : PAL.ink, PAL.leaf, ui * 0.8);
       };
       drawCard(false);
       var index = self.markUi(self.add.text(x - cw / 2 + 16 * ui, y - ch / 2 + 17 * ui, '0' + (i + 1), {
-        fontSize: Math.round(12 * ui) + 'px', color: '#858990', letterSpacing: 1, resolution: RES_TEXT
+        fontSize: Math.round(12 * ui) + 'px', color: '#7d5233', letterSpacing: 1, resolution: RES_TEXT
       })).setOrigin(0, 0).setScrollFactor(0).setDepth(202);
       var name = self.markUi(self.add.text(x, y - (vertical ? 7 : 20) * ui, u.name, {
-        fontSize: Math.round(19 * ui) + 'px', color: '#f0f1f2', fontStyle: 'bold', resolution: RES_TEXT
+        fontSize: Math.round(19 * ui) + 'px', color: '#4a3b2c', fontStyle: 'bold', resolution: RES_TEXT
       })).setOrigin(0.5).setScrollFactor(0).setDepth(202);
       var desc = self.markUi(self.add.text(x, y + (vertical ? 25 : 29) * ui, u.desc, {
-        fontSize: Math.round(14 * ui) + 'px', color: '#b8bbc0', align: 'center',
+        fontSize: Math.round(14 * ui) + 'px', color: '#5c4a38', align: 'center',
         wordWrap: { width: cw - 28 }, resolution: RES_TEXT, lineSpacing: 4
       })).setOrigin(0.5).setScrollFactor(0).setDepth(202);
       var hit = self.markUi(self.add.rectangle(x, y, cw, ch)).setInteractive({ useHandCursor: true }).setAlpha(0.001).setScrollFactor(0).setDepth(203);
@@ -854,30 +1059,27 @@ class MainScene extends Phaser.Scene {
     if (this.wave > best) saveBestWave(this.wave);
     var w = this.scale.width, h = this.scale.height, cx = w / 2, cy = h / 2; // 버퍼(디바이스) 픽셀 기준
     var ui = this.us;
-    this.markUi(this.add.rectangle(cx, cy, w, h, 0x090a0c, 0.82).setScrollFactor(0).setDepth(200));
+    this.markUi(this.add.rectangle(cx, cy, w, h, 0x2c3a22, 0.55).setScrollFactor(0).setDepth(200));
     var pw = Math.min(440 * ui, w - 36 * DPR), ph = Math.min(340 * ui, h - 48 * DPR);
     var pg = this.markUi(this.add.graphics()).setScrollFactor(0).setDepth(201);
-    pg.fillStyle(0x17191d, 1);
-    pg.fillRect(cx - pw / 2, cy - ph / 2, pw, ph);
-    pg.lineStyle(DPR, 0x555960, 1);
-    pg.strokeRect(cx - pw / 2, cy - ph / 2, pw, ph);
+    pixelPanel(pg, cx - pw / 2, cy - ph / 2, pw, ph, PAL.cream, PAL.ink, PAL.coral, ui);
     this.markUi(this.add.text(cx, cy - ph / 2 + 42 * ui, '게임 종료', {
-      fontSize: Math.round(32 * ui) + 'px', color: '#f0f1f2', fontStyle: 'bold', resolution: RES_TEXT
+      fontSize: Math.round(32 * ui) + 'px', color: '#4a3b2c', fontStyle: 'bold', resolution: RES_TEXT
     }).setOrigin(0.5).setScrollFactor(0).setDepth(202));
     var isBest = this.wave >= best && this.wave > 0;
     var self = this;
     var stat = (label, val, dy, color) => {
       self.markUi(self.add.text(cx - pw / 2 + 28 * ui, cy - ph / 2 + 96 * ui + dy, label, {
-        fontSize: Math.round(14 * ui) + 'px', color: '#92969d', resolution: RES_TEXT
+        fontSize: Math.round(14 * ui) + 'px', color: '#7d5233', resolution: RES_TEXT
       })).setOrigin(0, 0.5).setScrollFactor(0).setDepth(202);
       self.markUi(self.add.text(cx + pw / 2 - 28 * ui, cy - ph / 2 + 96 * ui + dy, val, {
-        fontSize: Math.round(16 * ui) + 'px', color: color || '#f0f1f2', fontStyle: 'bold', resolution: RES_TEXT
+        fontSize: Math.round(16 * ui) + 'px', color: color || '#4a3b2c', fontStyle: 'bold', resolution: RES_TEXT
       })).setOrigin(1, 0.5).setScrollFactor(0).setDepth(202);
     };
-    stat('도달 웨이브', String(this.wave), 0, '#f0f1f2');
+    stat('도달 웨이브', String(this.wave), 0, '#4a3b2c');
     stat('처치', String(this.kills), 29 * ui);
     stat('최대 콤보', String(this.maxCombo), 58 * ui);
-    stat('최고 기록', isBest ? this.wave + '  갱신!' : best + ' 웨이브', 87 * ui, '#d5d7da');
+    stat('최고 기록', isBest ? this.wave + '  갱신!' : best + ' 웨이브', 87 * ui, '#d94f43');
     var btnY = cy + ph / 2 - 42 * ui;
     if (pw >= 370 * ui) {
       this.endButton(cx - pw / 4, btnY, '다시 하기', () => this.scene.restart({ hardcore: this.hardcore }), Math.min(170 * ui, pw / 2 - 26 * ui));
@@ -894,14 +1096,11 @@ class MainScene extends Phaser.Scene {
     var g = this.markUi(this.add.graphics()).setScrollFactor(0).setDepth(202);
     var draw = (hot) => {
       g.clear();
-      g.fillStyle(hot ? 0x34373d : 0x24272c, 1);
-      g.fillRect(x - bw / 2, y - bh / 2, bw, bh);
-      g.lineStyle(DPR, hot ? 0xd5d7da : 0x555960, 1);
-      g.strokeRect(x - bw / 2, y - bh / 2, bw, bh);
+      pixelButton(g, x - bw / 2, y - bh / 2, bw, bh, hot ? PAL.leaf : PAL.leafDark, PAL.ink, ui * 0.8);
     };
     draw(false);
     var tx = this.markUi(this.add.text(x, y, label, {
-      fontSize: Math.round(16 * ui) + 'px', color: '#f0f1f2', resolution: RES_TEXT
+      fontSize: Math.round(16 * ui) + 'px', color: '#faf3dc', fontStyle: 'bold', resolution: RES_TEXT
     })).setOrigin(0.5).setScrollFactor(0).setDepth(203);
     var hit = this.markUi(this.add.rectangle(x, y, bw, bh)).setInteractive({ useHandCursor: true }).setAlpha(0.001).setScrollFactor(0).setDepth(204);
     hit.on('pointerover', () => draw(true));
@@ -922,7 +1121,8 @@ class MainScene extends Phaser.Scene {
   announce(msg) {
     var ui = this.us;
     var t = this.markUi(this.add.text(this.scale.width / 2, this.scale.height / 2 - 40 * DPR, msg, {
-      fontSize: Math.round(34 * ui) + 'px', color: '#f0f1f2', fontStyle: 'bold', resolution: RES_TEXT
+      fontSize: Math.round(34 * ui) + 'px', color: '#faf3dc', fontStyle: 'bold', resolution: RES_TEXT,
+      stroke: '#4a3b2c', strokeThickness: Math.round(5 * ui)
     })).setOrigin(0.5).setScrollFactor(0).setDepth(150);
     this.tweens.add({ targets: t, alpha: 0, y: '-=28', duration: 1200, delay: 450, onComplete: () => t.destroy() });
   }
@@ -933,9 +1133,11 @@ class MainScene extends Phaser.Scene {
     var dx = this.aimPoint.x - px, dy = this.aimPoint.y - py;
     var d = Math.hypot(dx, dy) || 1;
     var len = 40 + this.charge * 120;
-    this.aimG.lineStyle(2 + this.charge * 3, 0xe4e6e9, 0.35 + this.charge * 0.4);
+    this.aimG.lineStyle(2 + this.charge * 3, PAL.ink, 0.5 + this.charge * 0.4);
     this.aimG.lineBetween(px, py, px + (dx / d) * len, py + (dy / d) * len);
-    this.aimG.lineStyle(3, 0xf0f1f2, 0.8);
+    this.aimG.lineStyle(3, PAL.ink, 0.9);
+    this.aimG.strokeCircle(px, py, 24 + this.charge * 26);
+    this.aimG.lineStyle(2, this.charge >= 1 ? PAL.coral : PAL.sun, 0.9);
     this.aimG.strokeCircle(px, py, 24 + this.charge * 26);
   }
   doShake(duration, intensity) {
@@ -950,11 +1152,11 @@ class MainScene extends Phaser.Scene {
   onResize() {
     var us = this.us = uiScale(this.scale.width / DPR, this.scale.height / DPR) * DPR;
     var hud = us;
-    this.comboText.setX(this.scale.width / 2).setFontSize(Math.round(28 * hud));
+    this.comboText.setX(this.scale.width / 2).setFontSize(Math.round(28 * hud)).setStroke('#4a3b2c', Math.round(4 * hud));
     this.hudHP.setFontSize(Math.round(20 * hud)).setPosition(Math.round(27 * hud), Math.round(23 * hud));
     this.hudWave.setFontSize(Math.round(14 * hud)).setPosition(Math.round(27 * hud), Math.round(53 * hud));
     this.hudEnemies.setFontSize(Math.round(12 * hud)).setPosition(Math.round(27 * hud), Math.round(76 * hud));
-    this.hudPanel.setSize(Math.round(204 * hud), Math.round(86 * hud));
+    this.drawHudPanel();
     this.stickR = 60 * hud;
     this.stickMove.base.setScale(hud); this.stickMove.thumb.setScale(hud);
     this.stickAim.base.setScale(hud); this.stickAim.thumb.setScale(hud);
@@ -1028,7 +1230,7 @@ class MainScene extends Phaser.Scene {
           p.bouncesLeft--;
           if (nx) p.body.velocity.x *= -1;
           if (ny) p.body.velocity.y *= -1;
-          self.ringFx(p.x, p.y, 30, 0x7ef0ff, 0.5);
+          self.ringFx(p.x, p.y, 30, 0xfff3b0, 0.5);
         } else {
           p.dead = true;
           self.explode(p.x, p.y, p.charge);
@@ -1068,7 +1270,9 @@ class MainScene extends Phaser.Scene {
 var game = new Phaser.Game({
   type: Phaser.AUTO,
   parent: document.body,
-  backgroundColor: '#0b0d12',
+  backgroundColor: '#8bc659',
+  pixelArt: true,                 // 픽셀 아트: NEAREST 필터 + 안티에일리어스 off (픽셀 흐림 방지)
+  roundPixels: true,
   physics: { default: 'arcade', arcade: { gravity: { y: 0 }, debug: false } },
   scale: {
     mode: Phaser.Scale.NONE,        // 창 크기 변경은 아래 fitCanvas에서 수동 처리
